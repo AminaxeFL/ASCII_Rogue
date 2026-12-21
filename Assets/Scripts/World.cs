@@ -97,6 +97,9 @@ public class World : MonoBehaviour
     byte[] prevHeat;
     bool[] fuel;
     Color32[] fuelColor;
+    Color32[] background;
+    bool[] walls;
+    int[] hashGlyph;
     int width;
     int height;
     int cols;
@@ -111,6 +114,12 @@ public class World : MonoBehaviour
     int playerY;
     bool[] visible;
     bool[] seen;
+    byte[] drawnState;
+    int[] cellPx;
+    int[] cellPy;
+    int[] cellSize;
+    int lastPlayerX = -1;
+    int lastPlayerY = -1;
 
     void Start()
     {
@@ -215,25 +224,27 @@ public class World : MonoBehaviour
         prevHeat = new byte[cols * rows];
         fuel = new bool[cols * rows];
         fuelColor = new Color32[cols * rows];
+        hashGlyph = GlyphPixels('#');
+
+        background = new Color32[raw.Length];
+        for (int i = 0; i < background.Length; i++) background[i] = bgColor;
+        for (int cy = 0; cy < rows; cy++)
+        {
+            for (int cx = 0; cx < cols; cx++)
+            {
+                WriteDotTo(background, cx, cy, gridColor);
+            }
+        }
+
         img.texture = tex;
     }
 
     void Clear()
     {
-        for (int i = 0; i < raw.Length; i++) raw[i] = bgColor;
-        for (int i = 0; i < fuel.Length; i++)
-        {
-            fuel[i] = false;
-            heat[i] = 0;
-            prevHeat[i] = 0;
-        }
-        for (int cy = 0; cy < rows; cy++)
-        {
-            for (int cx = 0; cx < cols; cx++)
-            {
-                WriteDot(cx, cy, gridColor);
-            }
-        }
+        raw.CopyFrom(background);
+        System.Array.Clear(fuel, 0, fuel.Length);
+        System.Array.Clear(heat, 0, heat.Length);
+        System.Array.Clear(prevHeat, 0, prevHeat.Length);
     }
 
     void ShowLogo()
@@ -255,7 +266,7 @@ public class World : MonoBehaviour
 
     void RefreshMenu()
     {
-        Clear();
+        System.Array.Clear(fuel, 0, fuel.Length);
         DrawMenuText();
         Simulate();
         Render();
@@ -283,8 +294,35 @@ public class World : MonoBehaviour
         RectInt room = dungeon.Rooms[0];
         playerX = room.x + room.width / 2;
         playerY = room.y + room.height / 2;
-        visible = new bool[dungeon.Width * dungeon.Height];
-        seen = new bool[dungeon.Width * dungeon.Height];
+
+        int total = dungeon.Width * dungeon.Height;
+        visible = new bool[total];
+        seen = new bool[total];
+        walls = new bool[total];
+        drawnState = new byte[total];
+        cellPx = new int[total];
+        cellPy = new int[total];
+        cellSize = new int[total];
+
+        for (int y = 0; y < dungeon.Height; y++)
+        {
+            for (int x = 0; x < dungeon.Width; x++)
+            {
+                int i = y * dungeon.Width + x;
+                walls[i] = IsWall(x, y);
+                int px;
+                int py;
+                int size;
+                Project(x, y, out px, out py, out size);
+                cellPx[i] = px;
+                cellPy[i] = py;
+                cellSize[i] = size;
+            }
+        }
+
+        raw.CopyFrom(background);
+        lastPlayerX = -1;
+        lastPlayerY = -1;
         UpdateVisibility();
         RenderGame();
     }
@@ -318,30 +356,53 @@ public class World : MonoBehaviour
 
     void RenderGame()
     {
-        Clear();
+        int total = dungeon.Width * dungeon.Height;
+        int dirtyX0 = width;
+        int dirtyY0 = height;
+        int dirtyX1 = -1;
+        int dirtyY1 = -1;
 
-        int w = dungeon.Width;
-        int h = dungeon.Height;
-        bool[] cells = dungeon.Cells;
-
-        for (int cy = 0; cy < h; cy++)
+        if (lastPlayerX >= 0)
         {
-            for (int cx = 0; cx < w; cx++)
-            {
-                int i = cy * w + cx;
-                if (!seen[i]) continue;
+            int x0;
+            int y0;
+            int x1;
+            int y1;
+            PlayerBounds(lastPlayerX, lastPlayerY, out x0, out y0, out x1, out y1);
+            IncludeRect(ref dirtyX0, ref dirtyY0, ref dirtyX1, ref dirtyY1, x0, y0, x1, y1);
+        }
 
-                bool floor = cells[i];
-                if (!floor && !IsWall(cx, cy)) continue;
+        for (int i = 0; i < total; i++)
+        {
+            byte newState;
+            if (!seen[i] || (!dungeon.Cells[i] && !walls[i])) newState = 0;
+            else newState = visible[i] ? (byte)2 : (byte)1;
 
-                int px;
-                int py;
-                int size;
-                Project(cx, cy, out px, out py, out size);
-                Color32 color = visible[i] ? menuColor : fogColor;
-                if (floor) WriteDotPx(px, py, size, color);
-                else DrawGlyph('#', px, py, Mathf.Max(1, size * 2 / 3), color);
-            }
+            if (newState == drawnState[i]) continue;
+            drawnState[i] = newState;
+
+            int x0;
+            int y0;
+            int x1;
+            int y1;
+            CellBounds(i, out x0, out y0, out x1, out y1);
+            IncludeRect(ref dirtyX0, ref dirtyY0, ref dirtyX1, ref dirtyY1, x0, y0, x1, y1);
+        }
+
+        if (dirtyX1 < dirtyX0) return;
+
+        EraseRect(dirtyX0, dirtyY0, dirtyX1, dirtyY1);
+
+        for (int i = 0; i < total; i++)
+        {
+            if (drawnState[i] == 0) continue;
+            int x0;
+            int y0;
+            int x1;
+            int y1;
+            CellBounds(i, out x0, out y0, out x1, out y1);
+            if (x1 < dirtyX0 || x0 > dirtyX1 || y1 < dirtyY0 || y0 > dirtyY1) continue;
+            DrawCell(i);
         }
 
         int tx;
@@ -350,6 +411,86 @@ public class World : MonoBehaviour
         Project(playerX, playerY, out tx, out ty, out ts);
         DrawGlyph('@', tx, ty, Mathf.Max(1, ts - 1), logoColor);
         tex.Apply(false);
+
+        lastPlayerX = playerX;
+        lastPlayerY = playerY;
+    }
+
+    void IncludeRect(ref int x0, ref int y0, ref int x1, ref int y1, int ax0, int ay0, int ax1, int ay1)
+    {
+        if (ax0 < x0) x0 = ax0;
+        if (ay0 < y0) y0 = ay0;
+        if (ax1 > x1) x1 = ax1;
+        if (ay1 > y1) y1 = ay1;
+    }
+
+    void EraseRect(int x0, int y0, int x1, int y1)
+    {
+        if (x0 < 0) x0 = 0;
+        if (y0 < 0) y0 = 0;
+        if (x1 >= width) x1 = width - 1;
+        if (y1 >= height) y1 = height - 1;
+        if (x0 > x1 || y0 > y1) return;
+
+        for (int y = y0; y <= y1; y++)
+        {
+            int row = (height - 1 - y) * width;
+            for (int x = x0; x <= x1; x++) raw[row + x] = background[row + x];
+        }
+    }
+
+    void CellBounds(int i, out int x0, out int y0, out int x1, out int y1)
+    {
+        int px = cellPx[i];
+        int py = cellPy[i];
+        int size = cellSize[i];
+
+        if (dungeon.Cells[i])
+        {
+            int half = size / 2;
+            x0 = px - half - 1;
+            y0 = py - half - 1;
+            x1 = px - half + size;
+            y1 = py - half + size;
+        }
+        else
+        {
+            int scale = Mathf.Max(1, size * 2 / 3);
+            int gx0 = px - GlyphWidth * scale / 2;
+            int gy0 = py - GlyphHeight * scale / 2;
+            x0 = gx0 - scale;
+            y0 = gy0 - scale;
+            x1 = gx0 + GlyphWidth * scale + scale;
+            y1 = gy0 + GlyphHeight * scale + scale;
+        }
+    }
+
+    void PlayerBounds(int wx, int wy, out int x0, out int y0, out int x1, out int y1)
+    {
+        int px;
+        int py;
+        int ts;
+        Project(wx, wy, out px, out py, out ts);
+        int scale = Mathf.Max(1, ts - 1);
+        int gx0 = px - GlyphWidth * scale / 2;
+        int gy0 = py - GlyphHeight * scale / 2;
+        x0 = gx0 - scale;
+        y0 = gy0 - scale;
+        x1 = gx0 + GlyphWidth * scale + scale;
+        y1 = gy0 + GlyphHeight * scale + scale;
+    }
+
+    void DrawCell(int i)
+    {
+        byte state = drawnState[i];
+        if (state == 0) return;
+
+        Color32 color = state == 2 ? menuColor : fogColor;
+        int px = cellPx[i];
+        int py = cellPy[i];
+        int size = cellSize[i];
+        if (dungeon.Cells[i]) WriteDotPx(px, py, size, color);
+        else DrawWall(px, py, Mathf.Max(1, size * 2 / 3), color);
     }
 
     /* GRID, CELL, RAYCAST, UPDATE, VISIBILITY:
@@ -391,7 +532,8 @@ public class World : MonoBehaviour
                     {
                         int nx = cx + ox;
                         int ny = cy + oy;
-                        if (!IsWall(nx, ny)) continue;
+                        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+                        if (!walls[ny * w + nx]) continue;
                         int ni = ny * w + nx;
                         visible[ni] = true;
                         seen[ni] = true;
@@ -465,6 +607,16 @@ public class World : MonoBehaviour
                 if (glyphRows[2 + gy * RowStride + gx] != '#') continue;
                 WriteDotPx(gx0 + gx * scale, gy0 + gy * scale, scale, color);
             }
+        }
+    }
+
+    void DrawWall(int centerX, int centerY, int scale, Color32 color)
+    {
+        int gx0 = centerX - GlyphWidth * scale / 2;
+        int gy0 = centerY - GlyphHeight * scale / 2;
+        for (int i = 0; i < hashGlyph.Length; i += 2)
+        {
+            WriteDotPx(gx0 + hashGlyph[i] * scale, gy0 + hashGlyph[i + 1] * scale, scale, color);
         }
     }
 
@@ -605,6 +757,46 @@ public class World : MonoBehaviour
             int row = (height - 1 - (y0 + y)) * width + x0;
             for (int x = 0; x < dotSize; x++) raw[row + x] = color;
         }
+    }
+
+    void WriteDotTo(Color32[] target, int cx, int cy, Color32 color)
+    {
+        int x0 = cx * cell;
+        int y0 = cy * cell;
+        for (int y = 0; y < dotSize; y++)
+        {
+            int row = (height - 1 - (y0 + y)) * width + x0;
+            for (int x = 0; x < dotSize; x++) target[row + x] = color;
+        }
+    }
+
+    int[] GlyphPixels(char c)
+    {
+        int glyph = FindGlyph(c);
+        if (glyph < 0) return new int[0];
+
+        string glyphRows = Font[glyph];
+        int count = 0;
+        for (int gy = 0; gy < GlyphHeight; gy++)
+        {
+            for (int gx = 0; gx < GlyphWidth; gx++)
+            {
+                if (glyphRows[2 + gy * RowStride + gx] == '#') count++;
+            }
+        }
+
+        int[] pixels = new int[count * 2];
+        int p = 0;
+        for (int gy = 0; gy < GlyphHeight; gy++)
+        {
+            for (int gx = 0; gx < GlyphWidth; gx++)
+            {
+                if (glyphRows[2 + gy * RowStride + gx] != '#') continue;
+                pixels[p++] = gx;
+                pixels[p++] = gy;
+            }
+        }
+        return pixels;
     }
 
     int Rand(int max)
