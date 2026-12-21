@@ -119,37 +119,6 @@ NavMeshSettings:
     debug:
       m_Flags: 0
   m_NavMeshData: {fileID: 0}
---- !u!1 &532825524
-GameObject:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  serializedVersion: 6
-  m_Component:
-  - component: {fileID: 532825525}
-  m_Layer: 0
-  m_Name: --- WORLD ---
-  m_TagString: Untagged
-  m_Icon: {fileID: 0}
-  m_NavMeshLayer: 0
-  m_StaticEditorFlags: 0
-  m_IsActive: 1
---- !u!4 &532825525
-Transform:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 532825524}
-  serializedVersion: 2
-  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 1, y: 1, z: 1}
-  m_ConstrainProportionsScale: 0
-  m_Children: []
-  m_Father: {fileID: 0}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &747736412
 GameObject:
   m_ObjectHideFlags: 0
@@ -162,6 +131,7 @@ GameObject:
   - component: {fileID: 747736415}
   - component: {fileID: 747736417}
   - component: {fileID: 747736416}
+  - component: {fileID: 1900000010}
   m_Layer: 5
   m_Name: World
   m_TagString: Untagged
@@ -208,19 +178,26 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: b6af8a76580e73845b11909574194679, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::World
+  dungeon: {fileID: 1900000010}
   startText: DarkVale
-  dotSize: 20
-  dotGap: 3
+  dotSize: 6
+  dotGap: 0
   fireSpeed: 3
   fireHeat: 50
   fireCooling: 12
   fireSpread: 3
   fireWind: 0
   logoColor: {r: 1, g: 1, b: 1, a: 1}
+  menuColor: {r: 0.5, g: 0.5, b: 0.5, a: 1}
   gridColor: {r: 0, g: 0, b: 0, a: 1}
   bgColor: {r: 0, g: 0, b: 0, a: 1}
   introHold: 1
   introFade: 1
+  farScale: 0.55
+  nearScale: 1.15
+  floorStretch: 0.85
+  viewRadius: 8
+  fogColor: {r: 0.25, g: 0.25, b: 0.25, a: 1}
 --- !u!114 &747736417
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -583,11 +560,29 @@ RectTransform:
   m_AnchoredPosition: {x: 0, y: 0}
   m_SizeDelta: {x: 0, y: 0}
   m_Pivot: {x: 0, y: 0}
+--- !u!114 &1900000010
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 747736412}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 5a2b7c3d9e4f4a1b8c6d2e0f1a3b5c7d, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::Dungeon
+  width: 80
+  height: 45
+  roomCount: 10
+  minRoom: 5
+  maxRoom: 11
+  tries: 140
+  spacing: 2
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0
   m_Roots:
   - {fileID: 1160157842}
-  - {fileID: 532825525}
   - {fileID: 1458580177}
   - {fileID: 1268077121}
