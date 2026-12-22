@@ -132,6 +132,7 @@ GameObject:
   - component: {fileID: 747736417}
   - component: {fileID: 747736416}
   - component: {fileID: 1900000010}
+  - component: {fileID: 1900000011}
   m_Layer: 5
   m_Name: World
   m_TagString: Untagged
@@ -179,11 +180,12 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::World
   dungeon: {fileID: 1900000010}
+  health: {fileID: 1900000011}
   startText: DarkVale
   dotSize: 6
   dotGap: 0
   fireSpeed: 3
-  fireHeat: 50
+  fireHeat: 200
   fireCooling: 12
   fireSpread: 3
   fireWind: 0
@@ -210,6 +212,11 @@ MonoBehaviour:
   cameraZoom: 2.2
   cameraSmoothTime: 0.45
   cameraPitch: 0.12
+  autoStepDelay: 0.07
+  hudColor: {r: 0.03, g: 0.03, b: 0.04, a: 1}
+  hudTextColor: {r: 0.85, g: 0.85, b: 0.85, a: 1}
+  hudShadowColor: {r: 0, g: 0, b: 0, a: 1}
+  enemyColor: {r: 0.82, g: 0.26, b: 0.2, a: 1}
 --- !u!114 &747736417
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -591,6 +598,19 @@ MonoBehaviour:
   maxRoom: 11
   tries: 140
   spacing: 2
+--- !u!114 &1900000011
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 747736412}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4d2f8a1c6b9e4f3a8c5d7e1b2f4a6c8e, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::Health
+  maxHealth: 10
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0

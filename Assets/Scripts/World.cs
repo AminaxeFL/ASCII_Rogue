@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Unity.Collections;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -5,9 +6,10 @@ using UnityEngine.UI;
 
 public class World : MonoBehaviour
 {
-    enum Phase { Intro, Menu, Game, Pause }
+    enum Phase { Intro, Menu, Game, Pause, Dead }
 
     [SerializeField] Dungeon dungeon;
+    [SerializeField] Health health;
     [SerializeField] string startText = "DarkVale";
     [SerializeField] int dotSize = 2;
     [SerializeField] int dotGap = 1;
@@ -39,6 +41,11 @@ public class World : MonoBehaviour
     [SerializeField] float cameraZoom = 2.2f;
     [SerializeField] float cameraSmoothTime = 0.45f;
     [SerializeField] float cameraPitch = 0.12f;
+    [SerializeField] float autoStepDelay = 0.07f;
+    [SerializeField] Color hudColor = new Color(0.055f, 0.06f, 0.075f, 1f);
+    [SerializeField] Color hudTextColor = new Color(0.9f, 0.9f, 0.9f, 1f);
+    [SerializeField] Color hudShadowColor = new Color(0f, 0f, 0f, 1f);
+    [SerializeField] Color enemyColor = new Color(0.82f, 0.26f, 0.2f, 1f);
 
     const int GlyphWidth = 5;
     const int GlyphHeight = 7;
@@ -48,7 +55,15 @@ public class World : MonoBehaviour
     const string PauseTitle = "PAUSED";
     static readonly string[] MenuItems = { "NEW GAME", "EXIT" };
     static readonly string[] PauseItems = { "CONTINUE", "QUIT" };
-    static readonly string[] LayerNames = { "OUTSIDE", "DUNGEON" };
+
+    const int PlayerAccuracy = 7;
+    const int PlayerEvasion = 4;
+    const int PlayerArmour = 1;
+    const int PlayerDamageSides = 6;
+    const int RegenTurns = 10;
+
+    static readonly int[] DirX = { 1, -1, 0, 0, 1, 1, -1, -1 };
+    static readonly int[] DirY = { 0, 0, 1, -1, 1, -1, 1, -1 };
 
     static readonly string[] Font =
     {
@@ -99,7 +114,16 @@ public class World : MonoBehaviour
         "# .#.#./.#.#./#####/.#.#./#####/.#.#./.#.#.",
         "/ ....#/...#./...#./..#../.#.../.#.../#....",
         "@ .###./#...#/#.###/#.#.#/#.###/#..../.###.",
-        "> .#.../..#../...#./....#/...#./..#../.#..."
+        "> .#.../..#../...#./....#/...#./..#../.#...",
+        "< ...#./..#../.#.../....#/.#.../..#../...#.",
+        "k #..../#..../#..#./#.#../##.../#.#../#..#.",
+        "r ...../...../#.##./##..#/#..../#..../#....",
+        "b #..../#..../#.##./##..#/#...#/#...#/.###.",
+        "g ...../.###./#...#/#...#/.####/....#/.###.",
+        "s ...../...../.####/#..../.###./....#/####.",
+        "z ...../...../#####/...#./..#../.#.../#####",
+        "i ..#../...../.##../..#../..#../..#../.###.",
+        "o ...../...../.###./#...#/#...#/#...#/.###."
     };
 
     static readonly Color32[] FirePalette = BuildPalette();
@@ -154,12 +178,42 @@ public class World : MonoBehaviour
     int mapHeight;
     int currentLayer;
     int entryIndex = -1;
+    int hatchIndex = -1;
+    int stairIndex = -1;
+    int islandEntryIndex = -1;
+    List<bool[]> dungeonMaps = new List<bool[]>();
+    List<int> dungeonHatches = new List<int>();
+    List<int> dungeonStairs = new List<int>();
     bool bannerActive;
     float bannerTime;
     bool cameraFocus;
     float camT;
     float camVel;
     bool pendingUpload;
+    bool autoExplore;
+    float autoTimer;
+    bool autoEntrySeen;
+    bool autoHatchSeen;
+    bool autoStairSeen;
+    int[] autoPrev;
+    int[] autoQueue;
+    int holdX;
+    int holdY;
+    float holdTime;
+    float holdRepeat;
+    const float holdDelay = 0.25f;
+    const float holdInterval = 0.11f;
+    List<Enemy> enemies = new List<Enemy>();
+    byte[] monsterDrawn;
+    int[] enemyPrev;
+    int[] enemyQueue;
+    int[] enemyDist;
+    int regenCounter;
+    List<string> log = new List<string>();
+    bool logDirty;
+    bool resting;
+    float restTimer;
+    const float restStep = 0.05f;
 
     void Start()
     {
@@ -199,6 +253,10 @@ public class World : MonoBehaviour
         else if (phase == Phase.Pause)
         {
             UpdatePause();
+        }
+        else if (phase == Phase.Dead)
+        {
+            UpdateDead();
         }
         else
         {
@@ -261,6 +319,8 @@ public class World : MonoBehaviour
 
     void PauseGame()
     {
+        autoExplore = false;
+        resting = false;
         phase = Phase.Pause;
         pauseIndex = 0;
         ShowPause();
@@ -425,13 +485,204 @@ public class World : MonoBehaviour
     {
         int gap = 4;
         int step = GlyphHeight + gap;
-        int top = Mathf.RoundToInt(rows * 0.45f);
+        int top = Mathf.RoundToInt(rows * 0.56f);
 
-        DrawText(Title, CenterX(Title), rows / 6, menuColor, false);
+        DrawLogo();
+
         for (int i = 0; i < MenuItems.Length; i++)
         {
             bool selected = i == menuIndex;
             DrawText(MenuItems[i], CenterX(MenuItems[i]), top + step * i, selected ? logoColor : menuColor, selected);
+        }
+    }
+
+
+    void DrawLogo()
+    {
+        string text = Title;
+        float cap = height * 0.13f;
+        float baseline = height * 0.40f;
+        float tracking = 0.15f;
+        int pen = Mathf.Max(2, Mathf.RoundToInt(cap / 20f));
+
+        float units = 0f;
+        for (int i = 0; i < text.Length; i++) units += LogoWidth(text[i]);
+        units += tracking * (text.Length - 1);
+
+        float em = width * 0.44f / units;
+        float total = units * em;
+        float left = (width - total) * 0.5f;
+
+        drawAlpha = 1f;
+        drawZ = int.MaxValue;
+
+        float x = left;
+        for (int i = 0; i < text.Length; i++)
+        {
+            char ch = char.ToUpperInvariant(text[i]);
+            if (ch == ' ')
+            {
+                x += (LogoWidth(ch) + tracking) * em;
+                continue;
+            }
+
+            float phase = i * 1.37f + 0.41f;
+            float jx = (LogoHash(i * 13 + 5) - 0.5f) * pen * 1.1f;
+            float jy = (LogoHash(i * 29 + 11) - 0.5f) * pen * 1.1f;
+
+            LogoLetter(ch, x + jx, baseline + jy, em, pen, phase);
+            x += (LogoWidth(ch) + tracking) * em;
+        }
+
+        float uy = baseline + cap * 0.16f;
+        LogoLine(left - cap * 0.06f, uy - cap * 0.012f, left + total + cap * 0.05f, uy + cap * 0.008f, pen, 7.7f, false);
+        LogoLine(left - cap * 0.02f, uy - cap * 0.010f, left + total - cap * 0.01f, uy + cap * 0.004f, Mathf.Max(1, pen - 2), 9.1f, false);
+    }
+
+    static float LogoWidth(char c)
+    {
+        switch (c)
+        {
+            case 'D': return 0.88f;
+            case 'A': return 0.98f;
+            case 'R': return 0.94f;
+            case 'K': return 0.94f;
+            case 'V': return 0.98f;
+            case 'L': return 0.82f;
+            case 'E': return 0.86f;
+            default: return 0.42f;
+        }
+    }
+
+    void LogoLetter(char ch, float x, float y, float em, int pen, float phase)
+    {
+        float h = em;
+
+        switch (ch)
+        {
+            case 'D':
+                LogoStroke(x, y, em, h, pen, phase, 0.10f, 0f, 0.10f, 1f);
+                LogoStroke(x, y, em, h, pen, phase + 0.2f, 0.10f, 1f, 0.46f, 1f, 0.66f, 0.92f, 0.80f, 0.74f, 0.86f, 0.50f, 0.80f, 0.26f, 0.66f, 0.08f, 0.46f, 0f, 0.10f, 0f);
+                break;
+
+            case 'A':
+                LogoStroke(x, y, em, h, pen, phase, 0.02f, 0f, 0.50f, 1f, 0.98f, 0f);
+                LogoStroke(x, y, em, h, pen, phase + 0.6f, 0.20f, 0.34f, 0.80f, 0.34f);
+                break;
+
+            case 'R':
+                LogoStroke(x, y, em, h, pen, phase, 0.10f, 0f, 0.10f, 1f);
+                LogoStroke(x, y, em, h, pen, phase + 0.3f, 0.10f, 1f, 0.50f, 1f, 0.68f, 0.92f, 0.74f, 0.74f, 0.66f, 0.58f, 0.48f, 0.50f, 0.10f, 0.50f);
+                LogoStroke(x, y, em, h, pen, phase + 0.7f, 0.44f, 0.50f, 0.92f, 0f);
+                break;
+
+            case 'K':
+                LogoStroke(x, y, em, h, pen, phase, 0.10f, 0f, 0.10f, 1f);
+                LogoStroke(x, y, em, h, pen, phase + 0.4f, 0.86f, 1f, 0.10f, 0.44f);
+                LogoStroke(x, y, em, h, pen, phase + 0.8f, 0.36f, 0.58f, 0.92f, 0f);
+                break;
+
+            case 'V':
+                LogoStroke(x, y, em, h, pen, phase, 0.02f, 1f, 0.50f, 0f, 0.98f, 1f);
+                break;
+
+            case 'L':
+                LogoStroke(x, y, em, h, pen, phase, 0.12f, 1f, 0.12f, 0f, 0.86f, 0f);
+                break;
+
+            case 'E':
+                LogoStroke(x, y, em, h, pen, phase, 0.12f, 0f, 0.12f, 1f);
+                LogoStroke(x, y, em, h, pen, phase + 0.25f, 0.12f, 1f, 0.88f, 1f);
+                LogoStroke(x, y, em, h, pen, phase + 0.5f, 0.12f, 0.52f, 0.72f, 0.52f);
+                LogoStroke(x, y, em, h, pen, phase + 0.75f, 0.12f, 0f, 0.88f, 0f);
+                break;
+        }
+    }
+
+    void LogoStroke(float bx, float by, float bw, float bh, int pen, float phase, params float[] uv)
+    {
+        for (int i = 0; i + 3 < uv.Length; i += 2)
+        {
+            float x0 = bx + uv[i] * bw + uv[i + 1] * bh * 0.10f;
+            float y0 = by - uv[i + 1] * bh;
+            float x1 = bx + uv[i + 2] * bw + uv[i + 3] * bh * 0.10f;
+            float y1 = by - uv[i + 3] * bh;
+
+            LogoLine(x0, y0, x1, y1, pen, phase + i * 0.11f, true);
+        }
+    }
+
+    void LogoLine(float x0, float y0, float x1, float y1, int pen, float phase, bool taper)
+    {
+        float dx = x1 - x0;
+        float dy = y1 - y0;
+        float len = Mathf.Sqrt(dx * dx + dy * dy);
+        if (len < 0.5f) return;
+
+        int steps = Mathf.Max(2, Mathf.RoundToInt(len / 2.4f));
+        float nx = -dy / len;
+        float ny = dx / len;
+
+        for (int i = 0; i <= steps; i++)
+        {
+            float t = (float)i / steps;
+            float wob = (Mathf.Sin(t * 5.3f + phase * 6.1f) * 0.55f
+                + Mathf.Sin(t * 13.7f + phase * 3.7f) * 0.30f
+                + Mathf.Sin(t * 29.0f + phase * 8.3f) * 0.15f) * pen * 0.55f;
+
+            float px = x0 + dx * t + nx * wob;
+            float py = y0 + dy * t + ny * wob;
+
+            float thin = 1f;
+            if (taper)
+            {
+                float edge = Mathf.Min(t, 1f - t);
+                if (edge < 0.06f) thin = 0.55f + edge / 0.06f * 0.45f;
+            }
+
+            int ix = Mathf.RoundToInt(px);
+            int iy = Mathf.RoundToInt(py);
+            float grain = 0.86f + LogoHash(ix * 7919 + iy * 104729 + Mathf.RoundToInt(phase * 1000f)) * 0.28f;
+            int s = Mathf.Max(1, Mathf.RoundToInt(pen * thin * grain));
+
+            if (LogoHash(ix * 31 + iy * 17 + Mathf.RoundToInt(phase * 700f)) < 0.035f) continue;
+
+            LogoPx(ix - s / 2, iy - s / 2, s);
+        }
+    }
+
+    void LogoPx(int x, int y, int s)
+    {
+        WriteRectPx(x, y, s, s, logoColor);
+
+        int cx0 = Mathf.Max(0, x / cell);
+        int cy0 = Mathf.Max(0, y / cell);
+        int cx1 = Mathf.Min(cols - 1, (x + s - 1) / cell);
+        int cy1 = Mathf.Min(rows - 1, (y + s - 1) / cell);
+
+        for (int cy = cy0; cy <= cy1; cy++)
+        {
+            int row = cy * cols;
+            for (int cx = cx0; cx <= cx1; cx++)
+            {
+                int ci = row + cx;
+                marked[ci] = true;
+                markColor[ci] = logoColor;
+                fuel[ci] = true;
+                fuelColor[ci] = logoColor;
+            }
+        }
+    }
+
+    static float LogoHash(int n)
+    {
+        unchecked
+        {
+            uint x = (uint)n * 2654435761u;
+            x ^= x >> 13;
+            x *= 1274126177u;
+            x ^= x >> 16;
+            return x / 4294967295f;
         }
     }
 
@@ -441,36 +692,62 @@ public class World : MonoBehaviour
         cameraFocus = false;
         camT = 0f;
         camVel = 0f;
+        regenCounter = 0;
+        resting = false;
+        log.Clear();
+        if (health != null) health.Heal(health.Max);
+        island = new Island();
+        dungeonMaps.Clear();
+        dungeonHatches.Clear();
+        dungeonStairs.Clear();
         EnterLayer(1);
     }
 
-    void EnterLayer(int layer)
+    void EnterLayer(int layer, int spawnIndex = -1)
     {
+        autoExplore = false;
+        resting = false;
         currentLayer = layer;
+        AddLog(layer == 1 ? "You are outside." : "You enter level " + (layer - 1) + ".");
         if (layer == 1)
         {
-            island.Generate(dungeon.Width, dungeon.Height);
+            if (island.Cells == null) island.Generate(dungeon.Width, dungeon.Height);
             mapWidth = island.Width;
             mapHeight = island.Height;
             mapCells = island.Cells;
             mapProps = island.Props;
             mapPath = island.Path;
-            playerX = island.StartX;
-            playerY = island.StartY;
             entryIndex = island.EntryY * mapWidth + island.EntryX;
+            islandEntryIndex = entryIndex;
+            hatchIndex = -1;
+            stairIndex = -1;
+            int start = spawnIndex >= 0 ? spawnIndex : island.StartY * mapWidth + island.StartX;
+            playerX = start % mapWidth;
+            playerY = start / mapWidth;
         }
         else
         {
-            dungeon.Generate();
+            int level = layer - 2;
+            while (dungeonMaps.Count <= level)
+            {
+                dungeon.Generate();
+                RectInt first = dungeon.Rooms[0];
+                RectInt last = dungeon.Rooms[Mathf.Max(0, dungeon.RoomCount - 1)];
+                dungeonMaps.Add(dungeon.Cells);
+                dungeonStairs.Add((first.y + first.height / 2) * dungeon.Width + first.x + first.width / 2);
+                dungeonHatches.Add((last.y + last.height / 2) * dungeon.Width + last.x + last.width / 2);
+            }
             mapWidth = dungeon.Width;
             mapHeight = dungeon.Height;
-            mapCells = dungeon.Cells;
+            mapCells = dungeonMaps[level];
             mapProps = null;
             mapPath = null;
-            RectInt room = dungeon.Rooms[0];
-            playerX = room.x + room.width / 2;
-            playerY = room.y + room.height / 2;
             entryIndex = -1;
+            hatchIndex = dungeonHatches[level];
+            stairIndex = dungeonStairs[level];
+            int spawn = spawnIndex >= 0 ? spawnIndex : stairIndex;
+            playerX = spawn % mapWidth;
+            playerY = spawn / mapWidth;
         }
 
         SetupLayer();
@@ -489,6 +766,13 @@ public class World : MonoBehaviour
         cellSpanX = new int[total];
         cellSpanY = new int[total];
         underTree = new bool[total];
+        autoPrev = new int[total];
+        autoQueue = new int[total];
+        monsterDrawn = new byte[total];
+        enemyPrev = new int[total];
+        enemyQueue = new int[total];
+        enemyDist = new int[total];
+        enemies.Clear();
 
         for (int y = 0; y < mapHeight; y++)
         {
@@ -499,6 +783,7 @@ public class World : MonoBehaviour
         }
 
         RebuildProjection();
+        SpawnEnemies();
 
         Clear();
         lastPlayerX = -1;
@@ -584,7 +869,7 @@ public class World : MonoBehaviour
     void DrawLayerBanner(bool apply = true)
     {
         ResetFireArrays();
-        string text = currentLayer + " " + LayerNames[currentLayer - 1];
+        string text = currentLayer == 1 ? "1 OUTSIDE" : currentLayer + " DUNGEON " + (currentLayer - 1);
         int y = Mathf.Max(2, rows / 12);
         DrawText(text, CenterX(text), y, logoColor, true);
         Simulate();
@@ -617,6 +902,59 @@ public class World : MonoBehaviour
             return;
         }
 
+        bool shift = kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed;
+        bool wait = kb.sKey.wasPressedThisFrame || (!shift && kb.periodKey.wasPressedThisFrame);
+
+        if (shift && kb.periodKey.wasPressedThisFrame && currentLayer >= 2 && playerY * mapWidth + playerX == hatchIndex)
+        {
+            EnterLayer(currentLayer + 1);
+            return;
+        }
+
+        if (shift && kb.commaKey.wasPressedThisFrame && currentLayer >= 2 && playerY * mapWidth + playerX == stairIndex)
+        {
+            int prev = currentLayer - 1;
+            int spawn = prev == 1 ? islandEntryIndex : dungeonHatches[prev - 2];
+            EnterLayer(prev, spawn);
+            return;
+        }
+
+        if (kb.aKey.wasPressedThisFrame)
+        {
+            autoExplore = !autoExplore;
+            autoTimer = 0f;
+            if (autoExplore)
+            {
+                autoEntrySeen = entryIndex >= 0 && visible[entryIndex];
+                autoHatchSeen = hatchIndex >= 0 && visible[hatchIndex];
+                autoStairSeen = stairIndex >= 0 && visible[stairIndex];
+            }
+        }
+
+        if (kb.rKey.wasPressedThisFrame)
+        {
+            autoExplore = false;
+            if (resting)
+            {
+                resting = false;
+                AddLog("You stop resting.");
+            }
+            else if (health == null || health.Current >= health.Max)
+            {
+                AddLog("You are already at full health.");
+            }
+            else if (EnemyNear())
+            {
+                AddLog("You cannot rest with enemies nearby.");
+            }
+            else
+            {
+                resting = true;
+                restTimer = 0f;
+                AddLog("You rest.");
+            }
+        }
+
         if (bannerActive)
         {
             bannerTime -= Time.deltaTime;
@@ -637,24 +975,145 @@ public class World : MonoBehaviour
         if (kb.uKey.wasPressedThisFrame) { dx -= 1; dy -= 1; }
         if (kb.oKey.wasPressedThisFrame) { dx += 1; dy -= 1; }
         if (kb.mKey.wasPressedThisFrame) { dx -= 1; dy += 1; }
-        if (kb.commaKey.wasPressedThisFrame) { dx += 1; dy += 1; }
+        if (!shift && kb.commaKey.wasPressedThisFrame) { dx += 1; dy += 1; }
+
+        int hx = 0;
+        int hy = 0;
+        if (kb.uKey.isPressed) { hx -= 1; hy -= 1; }
+        else if (kb.oKey.isPressed) { hx += 1; hy -= 1; }
+        else if (kb.mKey.isPressed) { hx -= 1; hy += 1; }
+        else if (!shift && kb.commaKey.isPressed) { hx += 1; hy += 1; }
+        else if (kb.iKey.isPressed) hy -= 1;
+        else if (kb.kKey.isPressed) hy += 1;
+        else if (kb.jKey.isPressed) hx -= 1;
+        else if (kb.lKey.isPressed) hx += 1;
+
+        if (hx != 0 || hy != 0)
+        {
+            if (hx != holdX || hy != holdY)
+            {
+                holdX = hx;
+                holdY = hy;
+                holdTime = 0f;
+                holdRepeat = 0f;
+            }
+            holdTime += Time.deltaTime;
+            if (holdTime >= holdDelay)
+            {
+                if (holdRepeat <= 0f)
+                {
+                    holdRepeat = holdInterval;
+                    if (dx == 0 && dy == 0)
+                    {
+                        dx = hx;
+                        dy = hy;
+                    }
+                }
+                else
+                {
+                    holdRepeat -= Time.deltaTime;
+                }
+            }
+        }
+        else
+        {
+            holdX = 0;
+            holdY = 0;
+            holdTime = 0f;
+            holdRepeat = 0f;
+        }
 
         bool moved = false;
+        bool acted = false;
         if (dx != 0 || dy != 0)
         {
             int nx = playerX + dx;
             int ny = playerY + dy;
-            if (nx >= 0 && ny >= 0 && nx < mapWidth && ny < mapHeight && mapCells[ny * mapWidth + nx])
+            if (nx >= 0 && ny >= 0 && nx < mapWidth && ny < mapHeight)
             {
-                playerX = nx;
-                playerY = ny;
-                if (entryIndex >= 0 && ny * mapWidth + nx == entryIndex)
+                int target = EnemyAt(ny * mapWidth + nx);
+                if (target >= 0)
                 {
-                    EnterLayer(currentLayer + 1);
-                    return;
+                    PlayerAttack(enemies[target]);
+                    acted = true;
                 }
-                moved = true;
+                else if (mapCells[ny * mapWidth + nx])
+                {
+                    playerX = nx;
+                    playerY = ny;
+                    if (entryIndex >= 0 && ny * mapWidth + nx == entryIndex)
+                    {
+                        EnterLayer(currentLayer + 1);
+                        return;
+                    }
+                    moved = true;
+                    acted = true;
+                }
             }
+        }
+
+        if (dx != 0 || dy != 0 || wait) autoExplore = false;
+
+        if (autoExplore)
+        {
+            autoTimer += Time.deltaTime;
+            if (autoTimer >= autoStepDelay)
+            {
+                autoTimer = 0f;
+                int next = AutoStep();
+                if (next < 0 || EnemyAt(next) >= 0)
+                {
+                    autoExplore = false;
+                }
+                else
+                {
+                    playerX = next % mapWidth;
+                    playerY = next / mapWidth;
+                    moved = true;
+                    acted = true;
+                }
+            }
+        }
+
+        if (dx != 0 || dy != 0 || wait) resting = false;
+        if (wait)
+        {
+            acted = true;
+            if (log.Count == 0 || log[log.Count - 1] != "You wait.") AddLog("You wait.");
+        }
+
+        if (resting && !acted)
+        {
+            restTimer += Time.deltaTime;
+            if (restTimer >= restStep)
+            {
+                restTimer = 0f;
+                acted = true;
+            }
+        }
+
+        if (acted)
+        {
+            int healthBefore = health != null ? health.Current : 0;
+            UpdateVisibility();
+            if (autoExplore && FoundSpecial()) autoExplore = false;
+            EnemyTurn();
+            if (phase != Phase.Game) return;
+            Regenerate();
+            if (resting)
+            {
+                if (health.Current >= health.Max)
+                {
+                    resting = false;
+                    AddLog("You are fully rested.");
+                }
+                else if (health.Current < healthBefore || EnemyNear())
+                {
+                    resting = false;
+                    AddLog("You are interrupted.");
+                }
+            }
+            if (autoExplore && EnemyNear()) autoExplore = false;
         }
 
         bool full = cameraChanged || (moved && camT > 0f);
@@ -674,7 +1133,7 @@ public class World : MonoBehaviour
             return;
         }
 
-        if (moved)
+        if (moved || acted || logDirty)
         {
             UpdateVisibility();
             RenderGame();
@@ -688,6 +1147,63 @@ public class World : MonoBehaviour
             Simulate();
             Render();
         }
+    }
+
+    int AutoStep()
+    {
+        int total = mapWidth * mapHeight;
+        int start = playerY * mapWidth + playerX;
+
+        for (int i = 0; i < total; i++) autoPrev[i] = -2;
+        int head = 0;
+        int tail = 0;
+        autoPrev[start] = -1;
+        autoQueue[tail++] = start;
+
+        int target = -1;
+        while (head < tail)
+        {
+            int i = autoQueue[head++];
+            if (i != start && !seen[i])
+            {
+                target = i;
+                break;
+            }
+
+            int x = i % mapWidth;
+            int y = i / mapWidth;
+            if (x > 0) AutoVisit(i, i - 1, ref tail);
+            if (x < mapWidth - 1) AutoVisit(i, i + 1, ref tail);
+            if (y > 0) AutoVisit(i, i - mapWidth, ref tail);
+            if (y < mapHeight - 1) AutoVisit(i, i + mapWidth, ref tail);
+        }
+
+        if (target < 0) return -1;
+
+        int step = target;
+        while (autoPrev[step] != start)
+        {
+            step = autoPrev[step];
+            if (step < 0) return -1;
+        }
+        return step;
+    }
+
+    void AutoVisit(int from, int to, ref int tail)
+    {
+        if (autoPrev[to] != -2) return;
+        if (!mapCells[to]) return;
+        if (to == entryIndex || to == hatchIndex || to == stairIndex) return;
+        autoPrev[to] = from;
+        autoQueue[tail++] = to;
+    }
+
+    bool FoundSpecial()
+    {
+        if (!autoEntrySeen && entryIndex >= 0 && visible[entryIndex]) return true;
+        if (!autoHatchSeen && hatchIndex >= 0 && visible[hatchIndex]) return true;
+        if (!autoStairSeen && stairIndex >= 0 && visible[stairIndex]) return true;
+        return false;
     }
 
     bool RenderGame(bool apply = true)
@@ -737,6 +1253,36 @@ public class World : MonoBehaviour
             IncludeRect(ref dirtyX0, ref dirtyY0, ref dirtyX1, ref dirtyY1, x0, y0, x1, y1);
         }
 
+        for (int i = 0; i < total; i++)
+        {
+            byte mask = 0;
+            if (visible[i] && EnemyAt(i) >= 0) mask = 1;
+            if (mask == monsterDrawn[i]) continue;
+            monsterDrawn[i] = mask;
+
+            int x0;
+            int y0;
+            int x1;
+            int y1;
+            EnemyBounds(i, out x0, out y0, out x1, out y1);
+            IncludeRect(ref dirtyX0, ref dirtyY0, ref dirtyX1, ref dirtyY1, x0, y0, x1, y1);
+        }
+
+        for (int i = 0; i < enemies.Count; i++)
+        {
+            Enemy e = enemies[i];
+            if (e.Hp <= 0) continue;
+            int ei = e.Y * mapWidth + e.X;
+            if (!visible[ei]) continue;
+
+            int x0;
+            int y0;
+            int x1;
+            int y1;
+            EnemyBounds(ei, out x0, out y0, out x1, out y1);
+            IncludeRect(ref dirtyX0, ref dirtyY0, ref dirtyX1, ref dirtyY1, x0, y0, x1, y1);
+        }
+
         if (dirtyX1 < dirtyX0) return false;
 
         EraseRect(dirtyX0, dirtyY0, dirtyX1, dirtyY1);
@@ -755,6 +1301,19 @@ public class World : MonoBehaviour
             DrawCell(i);
         }
 
+        for (int k = 0; k < enemies.Count; k++)
+        {
+            Enemy e = enemies[k];
+            if (e.Hp <= 0) continue;
+            int ei = e.Y * mapWidth + e.X;
+            if (!visible[ei]) continue;
+
+            ClearCellPx(ei);
+            drawZ = e.Y * 100 + 40;
+            drawAlpha = 1f;
+            DrawGlyph(e.Glyph, cellPx[ei], cellPy[ei], Mathf.Max(1, cellSize[ei] - 1), enemyColor);
+        }
+
         int tx;
         int ty;
         int ts;
@@ -763,6 +1322,8 @@ public class World : MonoBehaviour
         drawZ = playerY * 100 + 50;
         drawAlpha = 1f;
         DrawGlyph('@', tx, ty, Mathf.Max(1, ts - 1), logoColor);
+        logDirty = false;
+        DrawHud();
         if (apply) pendingUpload = true;
 
         lastPlayerX = playerX;
@@ -845,6 +1406,16 @@ public class World : MonoBehaviour
             y0 = py - gh / 2 - frameW - 1;
             x1 = px + gw / 2 + frameW + 1;
             y1 = py + gh / 2 + frameW + 1;
+        }
+        else if (i == hatchIndex || i == stairIndex)
+        {
+            int scale = Mathf.Max(1, size * 2 / 3);
+            int gw = GlyphWidth * scale;
+            int gh = GlyphHeight * scale;
+            x0 = px - gw / 2 - 1;
+            y0 = py - gh / 2 - 1;
+            x1 = px + gw / 2 + 1;
+            y1 = py + gh / 2 + 1;
         }
         else if (prop == Island.PropTree)
         {
@@ -937,6 +1508,16 @@ public class World : MonoBehaviour
             ClearCellPx(i);
             DrawEntrance(px, py, size, lit);
         }
+        else if (i == hatchIndex)
+        {
+            ClearCellPx(i);
+            DrawGlyph('>', px, py, Mathf.Max(1, size * 2 / 3), lit ? pathColor : fogColor);
+        }
+        else if (i == stairIndex)
+        {
+            ClearCellPx(i);
+            DrawGlyph('<', px, py, Mathf.Max(1, size * 2 / 3), lit ? pathColor : fogColor);
+        }
         else if (prop == Island.PropTree)
         {
             int cx = i % mapWidth;
@@ -1018,7 +1599,7 @@ public class World : MonoBehaviour
 
         WriteRectPx(px - upperW / 2, canopyTop, upperW, upperH + 1, canopy);
         WriteRectPx(px - canopyW / 2, canopyTop + upperH, canopyW, lowerH, canopy);
-        WriteRectPx(px - trunkW / 2, trunkTop, trunkW, trunkH, trunk);
+        WriteRectPx(px - trunkW / 2, canopyBottom, trunkW, bottom - canopyBottom, trunk);
     }
 
     void DrawPillar(int px, int py, int size, int spanX, int spanY, bool lit)
@@ -1165,6 +1746,578 @@ public class World : MonoBehaviour
         return false;
     }
 
+    static readonly EnemyKind[] Tier1 = { EnemyKind.Rat, EnemyKind.Rat, EnemyKind.Kobold, EnemyKind.Bat, EnemyKind.Goblin };
+    static readonly EnemyKind[] Tier2 = { EnemyKind.Kobold, EnemyKind.Goblin, EnemyKind.Goblin, EnemyKind.Skeleton, EnemyKind.Gnoll };
+    static readonly EnemyKind[] Tier3 = { EnemyKind.Goblin, EnemyKind.Gnoll, EnemyKind.Skeleton, EnemyKind.Imp, EnemyKind.Orc };
+    static readonly EnemyKind[] Tier4 = { EnemyKind.Gnoll, EnemyKind.Imp, EnemyKind.Orc, EnemyKind.Orc, EnemyKind.Zombie, EnemyKind.Ogre };
+
+    EnemyKind PickEnemyKind(int depth)
+    {
+        if (depth <= 1) return Tier1[Rand(Tier1.Length)];
+        if (depth == 2) return Tier2[Rand(Tier2.Length)];
+        if (depth == 3) return Tier3[Rand(Tier3.Length)];
+        return Tier4[Rand(Tier4.Length)];
+    }
+
+    void SpawnEnemies()
+    {
+        enemies.Clear();
+        int total = mapWidth * mapHeight;
+        int count = currentLayer == 1 ? 0 : currentLayer;
+        int placed = 0;
+        int guard = 0;
+        while (placed < count && guard < total * 8)
+        {
+            guard++;
+            int i = Rand(total);
+            if (!mapCells[i]) continue;
+            if (HasProp(i)) continue;
+            if (i == entryIndex || i == hatchIndex || i == stairIndex) continue;
+            if (i == playerY * mapWidth + playerX) continue;
+            if (EnemyAt(i) >= 0) continue;
+
+            int dx = i % mapWidth - playerX;
+            int dy = i / mapWidth - playerY;
+            int d2 = dx * dx + dy * dy;
+            if (d2 < 36) continue;
+
+            EnemyKind kind = PickEnemyKind(currentLayer - 1);
+            enemies.Add(Enemy.Create(kind, i % mapWidth, i / mapWidth));
+            placed++;
+        }
+    }
+
+    int EnemyAt(int cell)
+    {
+        for (int i = 0; i < enemies.Count; i++)
+        {
+            Enemy e = enemies[i];
+            if (e.Hp > 0 && e.Y * mapWidth + e.X == cell) return i;
+        }
+        return -1;
+    }
+
+    void EnemyTurn()
+    {
+        for (int k = enemies.Count - 1; k >= 0; k--)
+        {
+            Enemy e = enemies[k];
+            if (e.Hp <= 0)
+            {
+                enemies.RemoveAt(k);
+                continue;
+            }
+
+            if (e.Slow > 1)
+            {
+                e.SlowTick++;
+                if (e.SlowTick % e.Slow != 0) continue;
+            }
+
+            bool adjacent = CanAttack(e);
+            bool sees = CanSeePlayer(e) || HearsPlayer(e);
+
+            if (e.State == EnemyState.Asleep && (sees || adjacent))
+            {
+                Wake(e);
+                sees = true;
+            }
+
+            if (sees)
+            {
+                Alert(e);
+            }
+            else if (e.State == EnemyState.Asleep)
+            {
+                continue;
+            }
+
+            if (e.State == EnemyState.Fleeing && !sees)
+            {
+                e.Broken = true;
+                e.State = EnemyState.Wandering;
+                e.Cooldown = 1 + Rand(3);
+            }
+
+            if (e.State == EnemyState.Fleeing && e.FleeTime <= 0)
+            {
+                e.Broken = true;
+                e.State = EnemyState.Hunting;
+            }
+
+            if (e.State == EnemyState.Fleeing)
+            {
+                e.FleeTime--;
+                int step = FleeStep(e);
+                if (step >= 0)
+                {
+                    MoveEnemy(e, step);
+                    continue;
+                }
+
+                if (adjacent)
+                {
+                    EnemyStrike(e);
+                    if (phase != Phase.Game) return;
+                    continue;
+                }
+
+                e.State = EnemyState.Hunting;
+            }
+
+            if (adjacent)
+            {
+                EnemyStrike(e);
+                if (phase != Phase.Game) return;
+                continue;
+            }
+
+            if (e.State == EnemyState.Hunting)
+            {
+                if (!sees)
+                {
+                    e.Memory--;
+                    if (e.Memory <= 0)
+                    {
+                        e.HasTarget = false;
+                        e.State = EnemyState.Wandering;
+                        e.Cooldown = 1 + Rand(3);
+                        continue;
+                    }
+                }
+
+                if (!e.HasTarget && !PickSearchTarget(e))
+                {
+                    e.State = EnemyState.Wandering;
+                    e.Cooldown = 1 + Rand(3);
+                    continue;
+                }
+
+                if (e.Erratic && Rand(4) == 0)
+                {
+                    int flit = WanderStep(e);
+                    if (flit >= 0) MoveEnemy(e, flit);
+                    continue;
+                }
+
+                int step = EnemyStep(e, e.TargetX, e.TargetY);
+                if (step < 0)
+                {
+                    e.HasTarget = false;
+                    continue;
+                }
+
+                MoveEnemy(e, step);
+
+                if (CanSeePlayer(e) || HearsPlayer(e))
+                {
+                    Alert(e);
+                }
+                else if (e.X == e.TargetX && e.Y == e.TargetY)
+                {
+                    e.HasTarget = false;
+                }
+                continue;
+            }
+
+            if (e.Cooldown > 0)
+            {
+                e.Cooldown--;
+                continue;
+            }
+
+            e.Cooldown = 1 + Rand(3);
+            int wander = WanderStep(e);
+            if (wander >= 0) MoveEnemy(e, wander);
+        }
+    }
+
+    void EnemyStrike(Enemy e)
+    {
+        int dmg = EnemyAttack(e);
+        if (phase != Phase.Game) return;
+        if (dmg > 0) AddLog("The " + e.Name + " hits you for " + dmg + ".");
+        else AddLog("The " + e.Name + " misses you.");
+    }
+
+    void Alert(Enemy e)
+    {
+        if (e.Hp <= 0) return;
+        if (e.Hp <= e.FleeHp && !e.Broken)
+        {
+            if (e.State != EnemyState.Fleeing)
+            {
+                e.State = EnemyState.Fleeing;
+                e.FleeTime = 3 + Rand(2);
+            }
+        }
+        else
+        {
+            e.State = EnemyState.Hunting;
+        }
+        e.TargetX = playerX;
+        e.TargetY = playerY;
+        e.HasTarget = true;
+        e.Memory = 8;
+    }
+
+    void Wake(Enemy e)
+    {
+        if (e.State != EnemyState.Asleep)
+        {
+            Alert(e);
+            return;
+        }
+
+        Alert(e);
+        if (visible[e.Y * mapWidth + e.X]) AddLog("The " + e.Name + " notices you.");
+        WakePack(e);
+    }
+
+    void WakePack(Enemy e)
+    {
+        for (int i = 0; i < enemies.Count; i++)
+        {
+            Enemy o = enemies[i];
+            if (o == e || o.Hp <= 0 || o.State != EnemyState.Asleep) continue;
+            int dx = o.X - e.X;
+            int dy = o.Y - e.Y;
+            if (dx * dx + dy * dy > 25) continue;
+            Alert(o);
+        }
+    }
+
+    void MoveEnemy(Enemy e, int cell)
+    {
+        e.X = cell % mapWidth;
+        e.Y = cell / mapWidth;
+    }
+
+    int FleeStep(Enemy e)
+    {
+        int total = mapWidth * mapHeight;
+        for (int i = 0; i < total; i++) enemyDist[i] = -1;
+
+        int head = 0;
+        int tail = 0;
+        int start = playerY * mapWidth + playerX;
+        enemyDist[start] = 0;
+        enemyQueue[tail++] = start;
+
+        while (head < tail)
+        {
+            int i = enemyQueue[head++];
+            int x = i % mapWidth;
+            int y = i / mapWidth;
+            int nd = enemyDist[i] + 1;
+
+            for (int d = 0; d < 8; d++)
+            {
+                int nx = x + DirX[d];
+                int ny = y + DirY[d];
+                if (nx < 0 || ny < 0 || nx >= mapWidth || ny >= mapHeight) continue;
+
+                int n = ny * mapWidth + nx;
+                if (enemyDist[n] >= 0) continue;
+                if (!mapCells[n]) continue;
+                if (DirX[d] != 0 && DirY[d] != 0 && (!mapCells[y * mapWidth + nx] || !mapCells[ny * mapWidth + x])) continue;
+
+                enemyDist[n] = nd;
+                enemyQueue[tail++] = n;
+            }
+        }
+
+        int self = e.Y * mapWidth + e.X;
+        int best = -1;
+        int bestD = enemyDist[self];
+
+        for (int d = 0; d < 8; d++)
+        {
+            int nx = e.X + DirX[d];
+            int ny = e.Y + DirY[d];
+            if (nx < 0 || ny < 0 || nx >= mapWidth || ny >= mapHeight) continue;
+
+            int n = ny * mapWidth + nx;
+            if (!mapCells[n]) continue;
+            if (n == playerY * mapWidth + playerX) continue;
+            if (EnemyAt(n) >= 0) continue;
+            if (DirX[d] != 0 && DirY[d] != 0 && (!mapCells[e.Y * mapWidth + nx] || !mapCells[ny * mapWidth + e.X])) continue;
+
+            int nd = enemyDist[n];
+            if (nd < 0) continue;
+            if (nd <= bestD) continue;
+
+            bestD = nd;
+            best = n;
+        }
+
+        return best;
+    }
+
+    int WanderStep(Enemy e)
+    {
+        int count = 0;
+
+        for (int d = 0; d < 8; d++)
+        {
+            int nx = e.X + DirX[d];
+            int ny = e.Y + DirY[d];
+            if (nx < 0 || ny < 0 || nx >= mapWidth || ny >= mapHeight) continue;
+
+            int n = ny * mapWidth + nx;
+            if (!mapCells[n]) continue;
+            if (n == playerY * mapWidth + playerX) continue;
+            if (EnemyAt(n) >= 0) continue;
+            if (DirX[d] != 0 && DirY[d] != 0 && (!mapCells[e.Y * mapWidth + nx] || !mapCells[ny * mapWidth + e.X])) continue;
+
+            enemyQueue[count++] = n;
+        }
+
+        if (count == 0) return -1;
+
+        int hx = e.X - e.HomeX;
+        int hy = e.Y - e.HomeY;
+        if (hx * hx + hy * hy <= 25) return enemyQueue[Rand(count)];
+
+        int best = -1;
+        int bestD = int.MaxValue;
+        for (int i = 0; i < count; i++)
+        {
+            int n = enemyQueue[i];
+            int dx = n % mapWidth - e.HomeX;
+            int dy = n / mapWidth - e.HomeY;
+            int d2 = dx * dx + dy * dy;
+            if (d2 >= bestD) continue;
+            bestD = d2;
+            best = n;
+        }
+        return best;
+    }
+
+    int EnemyAttack(Enemy e)
+    {
+        if (!HitRoll(e.Accuracy, PlayerEvasion)) return 0;
+
+        int dmg = DamageRoll(e.DamageSides, e.DamageBonus, PlayerArmour);
+        health.TakeDamage(dmg);
+        regenCounter = 0;
+        if (health.Current <= 0)
+        {
+            PlayerDie();
+            return dmg;
+        }
+        return dmg;
+    }
+
+    void PlayerAttack(Enemy e)
+    {
+        if (!HitRoll(PlayerAccuracy, e.Evasion))
+        {
+            AddLog("You miss the " + e.Name + ".");
+            Alert(e);
+            WakePack(e);
+            return;
+        }
+
+        int dmg = DamageRoll(PlayerDamageSides, 0, e.Armour);
+        e.Hp -= dmg;
+        if (e.Hp <= 0)
+        {
+            e.Hp = 0;
+            AddLog("You kill the " + e.Name + ".");
+            WakePack(e);
+            return;
+        }
+
+        AddLog("You hit the " + e.Name + " for " + dmg + ".");
+        Alert(e);
+        WakePack(e);
+    }
+
+    bool HitRoll(int accuracy, int evasion)
+    {
+        int atk = Rand(accuracy * 2 + 1);
+        int def = Rand(evasion * 2 + 1);
+        return atk > def;
+    }
+
+    int DamageRoll(int sides, int bonus, int armour)
+    {
+        return Mathf.Max(1, Rand(sides) + 1 + bonus - armour);
+    }
+
+    bool CanSeePlayer(Enemy e)
+    {
+        int dx = playerX - e.X;
+        int dy = playerY - e.Y;
+        int range = e.State == EnemyState.Asleep ? e.NoticeRange : e.Sight;
+        if (dx * dx + dy * dy > range * range) return false;
+        return HasLineOfSight(e.X, e.Y, playerX, playerY);
+    }
+
+    bool HearsPlayer(Enemy e)
+    {
+        return Mathf.Abs(playerX - e.X) <= 2 && Mathf.Abs(playerY - e.Y) <= 2;
+    }
+
+    bool CanAttack(Enemy e)
+    {
+        if (Mathf.Abs(playerX - e.X) > 1 || Mathf.Abs(playerY - e.Y) > 1) return false;
+        return HasLineOfSight(e.X, e.Y, playerX, playerY);
+    }
+
+    bool PickSearchTarget(Enemy e)
+    {
+        for (int tries = 0; tries < 32; tries++)
+        {
+            int x = e.X + Rand(9) - 4;
+            int y = e.Y + Rand(9) - 4;
+            if (!IsFloor(x, y)) continue;
+            if (x == e.X && y == e.Y) continue;
+            if (x == playerX && y == playerY) continue;
+            if (EnemyAt(y * mapWidth + x) >= 0) continue;
+
+            e.TargetX = x;
+            e.TargetY = y;
+            e.HasTarget = true;
+            return true;
+        }
+        return false;
+    }
+
+    int EnemyStep(Enemy e, int gx, int gy)
+    {
+        int total = mapWidth * mapHeight;
+        int start = e.Y * mapWidth + e.X;
+        int goal = gy * mapWidth + gx;
+        if (goal < 0 || goal >= total) return -1;
+        if (goal == start) return -1;
+        if (!mapCells[goal]) return -1;
+        for (int i = 0; i < total; i++) enemyPrev[i] = -2;
+
+        int head = 0;
+        int tail = 0;
+        enemyPrev[start] = -1;
+        enemyQueue[tail++] = start;
+
+        while (head < tail && enemyPrev[goal] == -2)
+        {
+            int i = enemyQueue[head++];
+            int x = i % mapWidth;
+            int y = i / mapWidth;
+
+            for (int d = 0; d < 8; d++)
+            {
+                int nx = x + DirX[d];
+                int ny = y + DirY[d];
+                if (nx < 0 || ny < 0 || nx >= mapWidth || ny >= mapHeight) continue;
+
+                int n = ny * mapWidth + nx;
+                if (enemyPrev[n] != -2) continue;
+                if (!mapCells[n]) continue;
+                if (n != goal && EnemyAt(n) >= 0) continue;
+                if (DirX[d] != 0 && DirY[d] != 0 && (!mapCells[y * mapWidth + nx] || !mapCells[ny * mapWidth + x])) continue;
+
+                enemyPrev[n] = i;
+                enemyQueue[tail++] = n;
+            }
+        }
+
+        if (enemyPrev[goal] == -2) return -1;
+
+        int cur = goal;
+        int step = -1;
+        while (cur != start)
+        {
+            step = cur;
+            cur = enemyPrev[cur];
+            if (cur < 0) return -1;
+        }
+        return step;
+    }
+
+    bool EnemyNear()
+    {
+        int r = viewRadius + 2;
+        for (int i = 0; i < enemies.Count; i++)
+        {
+            Enemy e = enemies[i];
+            if (e.Hp <= 0) continue;
+            int dx = e.X - playerX;
+            int dy = e.Y - playerY;
+            if (dx * dx + dy * dy > r * r) continue;
+            if (visible[e.Y * mapWidth + e.X]) return true;
+        }
+        return false;
+    }
+
+    void Regenerate()
+    {
+        if (health == null || health.Current >= health.Max)
+        {
+            regenCounter = 0;
+            return;
+        }
+
+        regenCounter++;
+        if (regenCounter < RegenTurns) return;
+        regenCounter = 0;
+        health.Heal(1);
+        if (!resting) AddLog("You feel better.");
+    }
+
+    void PlayerDie()
+    {
+        autoExplore = false;
+        resting = false;
+        holdX = 0;
+        holdY = 0;
+        holdTime = 0f;
+        holdRepeat = 0f;
+        AddLog("You die.");
+        phase = Phase.Dead;
+        ShowDeath();
+    }
+
+    void ShowDeath()
+    {
+        Clear();
+        int y = CenterY();
+        DrawText("YOU DIED", CenterX("YOU DIED"), y, logoColor, true);
+        DrawText("PRESS ANY KEY", CenterX("PRESS ANY KEY"), y + GlyphHeight + 4, menuColor, false);
+        Simulate();
+        Render();
+    }
+
+    void UpdateDead()
+    {
+        Keyboard kb = Keyboard.current;
+        if (!kb.anyKey.wasPressedThisFrame) return;
+        if (health != null) health.Heal(health.Max);
+        QuitToMenu();
+    }
+
+    void AddLog(string s)
+    {
+        if (string.IsNullOrEmpty(s)) return;
+        log.Add(s);
+        if (log.Count > 8) log.RemoveAt(0);
+        logDirty = true;
+    }
+
+    void EnemyBounds(int i, out int x0, out int y0, out int x1, out int y1)
+    {
+        int px = cellPx[i];
+        int py = cellPy[i];
+        int scale = Mathf.Max(1, cellSize[i] - 1);
+        int gx0 = px - GlyphWidth * scale / 2;
+        int gy0 = py - GlyphHeight * scale / 2;
+        x0 = gx0 - scale;
+        y0 = gy0 - scale;
+        x1 = gx0 + GlyphWidth * scale + scale;
+        y1 = gy0 + GlyphHeight * scale + scale;
+    }
+
     void DrawGlyph(char c, int centerX, int centerY, int scale, Color32 color)
     {
         int glyph = FindGlyph(c);
@@ -1198,14 +2351,16 @@ public class World : MonoBehaviour
         float ty = (wy + 0.5f) / mapHeight - 0.5f;
         float scale = Mathf.Lerp(farScale, nearScale, ty + 0.5f);
         float zoom = Mathf.Lerp(1f, cameraZoom, camT);
+        int viewH = height - HudHeight();
         float pxPerCell = (float)width / mapWidth * 0.9f;
-        float pyPerCell = (float)height / mapHeight * floorStretch;
+        float pyPerCell = (float)viewH / mapHeight * floorStretch;
         spanX = Mathf.Max(2, Mathf.RoundToInt(pxPerCell * scale * zoom));
         spanY = Mathf.Max(2, Mathf.RoundToInt(pyPerCell * scale * zoom));
     }
 
     void Project(int wx, int wy, out int px, out int py, out int size)
     {
+        int viewH = height - HudHeight();
         float focusX = Mathf.Lerp(mapWidth * 0.5f, playerX + 0.5f, camT);
         float focusY = Mathf.Lerp(mapHeight * 0.5f, playerY + 0.5f, camT);
         float zoom = Mathf.Lerp(1f, cameraZoom, camT);
@@ -1215,7 +2370,7 @@ public class World : MonoBehaviour
         float pxPerCell = (float)width / mapWidth * 0.9f;
 
         px = Mathf.RoundToInt(width * 0.5f + tx * pxPerCell * scale * zoom);
-        py = Mathf.RoundToInt(height * 0.5f + ty * height * (floorStretch * scale * zoom + cameraPitch * camT));
+        py = Mathf.RoundToInt(viewH * 0.5f + ty * viewH * (floorStretch * scale * zoom + cameraPitch * camT));
         size = Mathf.Max(1, Mathf.RoundToInt(dotSize * scale * zoom));
     }
 
@@ -1255,6 +2410,12 @@ public class World : MonoBehaviour
                 raw[idx] = color;
             }
         }
+    }
+
+    public void TakeDamage(int amount)
+    {
+        health.TakeDamage(amount);
+        RedrawGame();
     }
 
     void ExitGame()
@@ -1355,7 +2516,78 @@ public class World : MonoBehaviour
             }
         }
 
+        if (phase == Phase.Game) DrawHud();
         if (apply) pendingUpload = true;
+    }
+
+    void DrawHud()
+    {
+        if (health == null) return;
+        int hudH = HudHeight();
+        int top = height - hudH;
+        int scale = Mathf.Max(1, cell / 2);
+        int border = scale;
+        int textH = GlyphHeight * scale;
+        int lineH = textH + Mathf.Max(2, scale);
+        int headerY = top + border + 4;
+        int logY = headerY + lineH;
+        int x = border + 6;
+        int lines = Mathf.Min(3, log.Count);
+
+        drawAlpha = 1f;
+        drawZ = int.MaxValue;
+
+        WriteRectPx(0, top, width, hudH, hudColor);
+
+        Color32 frame = Color.white;
+        WriteRectPx(0, top, width, border, frame);
+        WriteRectPx(0, height - border, width, border, frame);
+        WriteRectPx(0, top, border, hudH, frame);
+        WriteRectPx(width - border, top, border, hudH, frame);
+
+        string text = "HP " + health.Current;
+        DrawHudText(text, x + 1, headerY + 1, scale, hudShadowColor);
+        DrawHudText(text, x, headerY, scale, hudTextColor);
+
+        string level = currentLayer == 1 ? "OUTSIDE" : "LEVEL " + (currentLayer - 1);
+        int levelW = level.Length * (GlyphWidth + 1) * scale - scale;
+        int lx = width - border - 6 - levelW;
+        DrawHudText(level, lx + 1, headerY + 1, scale, hudShadowColor);
+        DrawHudText(level, lx, headerY, scale, hudTextColor);
+
+        for (int i = 0; i < lines; i++)
+        {
+            string line = log[log.Count - lines + i];
+            int ly = logY + i * lineH;
+            DrawHudText(line, x + 1, ly + 1, scale, hudShadowColor);
+            DrawHudText(line, x, ly, scale, hudTextColor);
+        }
+    }
+
+    int HudHeight()
+    {
+        int hudRows = Mathf.Max(18, rows / 10);
+        return hudRows * cell;
+    }
+
+    void DrawHudText(string s, int x, int y, int scale, Color32 color)
+    {
+        for (int i = 0; i < s.Length; i++)
+        {
+            int glyph = FindGlyph(char.ToUpperInvariant(s[i]));
+            if (glyph < 0) continue;
+
+            string glyphRows = Font[glyph];
+            int gx0 = x + i * (GlyphWidth + 1) * scale;
+            for (int gy = 0; gy < GlyphHeight; gy++)
+            {
+                for (int gx = 0; gx < GlyphWidth; gx++)
+                {
+                    if (glyphRows[2 + gy * RowStride + gx] != '#') continue;
+                    WriteRectPx(gx0 + gx * scale, y + gy * scale, scale, scale, color);
+                }
+            }
+        }
     }
 
     void WriteDot(int cx, int cy, Color32 color)
