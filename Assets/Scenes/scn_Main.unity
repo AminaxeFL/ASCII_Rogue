@@ -198,6 +198,18 @@ MonoBehaviour:
   floorStretch: 0.85
   viewRadius: 8
   fogColor: {r: 0.25, g: 0.25, b: 0.25, a: 1}
+  bannerDuration: 3
+  treeColor: {r: 0.2, g: 0.55, b: 0.22, a: 1}
+  trunkColor: {r: 0.38, g: 0.24, b: 0.13, a: 1}
+  pillarColor: {r: 0.62, g: 0.6, b: 0.56, a: 1}
+  entryColor: {r: 0.55, g: 0.35, b: 0.16, a: 1}
+  pathColor: {r: 1, g: 0.78, b: 0.12, a: 1}
+  propScale: 3
+  treeFadeRadius: 2.5
+  treeFadeAlpha: 0.5
+  cameraZoom: 2.2
+  cameraSmoothTime: 0.45
+  cameraPitch: 0.12
 --- !u!114 &747736417
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -525,8 +537,8 @@ Canvas:
   m_GameObject: {fileID: 1458580173}
   m_Enabled: 1
   serializedVersion: 3
-  m_RenderMode: 1
-  m_Camera: {fileID: 1160157841}
+  m_RenderMode: 0
+  m_Camera: {fileID: 0}
   m_PlaneDistance: 100
   m_PixelPerfect: 0
   m_ReceivesEvents: 1
