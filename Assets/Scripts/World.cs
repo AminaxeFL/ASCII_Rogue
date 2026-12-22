@@ -68,6 +68,14 @@ public class World : MonoBehaviour
         public bool[] Seen;
     }
 
+    class SaveEntry
+    {
+        public string Path;
+        public string Name;
+        public int Layer;
+        public long Ticks;
+    }
+
     const int SlotHead = 0;
     const int SlotNeck = 1;
     const int SlotChest = 2;
@@ -143,6 +151,7 @@ public class World : MonoBehaviour
     [SerializeField] Color selectionColor = new Color(0.17f, 0.15f, 0.08f, 1f);
     [SerializeField] Color dividerColor = new Color(0.32f, 0.34f, 0.4f, 1f);
     [SerializeField] Color slotLabelColor = new Color(0.28f, 0.29f, 0.33f, 1f);
+    [SerializeField] Color disabledColor = new Color(0.24f, 0.24f, 0.26f, 1f);
 
     const int GlyphWidth = 5;
     const int GlyphHeight = 7;
@@ -212,7 +221,7 @@ public class World : MonoBehaviour
         "/ ....#/...#./...#./..#../.#.../.#.../#....",
         "@ .###./#...#/#.###/#.#.#/#.###/#..../.###.",
         "> .#.../..#../...#./....#/...#./..#../.#...",
-        "< ...#./..#../.#.../....#/.#.../..#../...#.",
+        "< ...#./..#../.#.../#..../.#.../..#../...#.",
         "k #..../#..../#..#./#.#../##.../#.#../#..#.",
         "r ...../...../#.##./##..#/#..../#..../#....",
         "b #..../#..../#.##./##..#/#...#/#...#/.###.",
@@ -256,6 +265,14 @@ public class World : MonoBehaviour
     int pauseIndex;
     bool gameActive;
     string menuMessage = "";
+    bool savesMenuActive;
+    bool nameEntryActive;
+    bool nameEntryNew;
+    bool nameEntryFromSaves;
+    string nameInput = "";
+    int savesIndex;
+    int deleteConfirmIndex = -1;
+    List<SaveEntry> saveEntries = new List<SaveEntry>();
     int playerX;
     int playerY;
     bool[] visible;
@@ -405,23 +422,89 @@ public class World : MonoBehaviour
         img.color = new Color(1f, 1f, 1f, a);
     }
 
+    bool HasSaves()
+    {
+        try
+        {
+            string dir = SaveDirectory();
+            if (!Directory.Exists(dir)) return false;
+            string[] files = Directory.GetFiles(dir, "*.txt");
+            for (int i = 0; i < files.Length; i++)
+            {
+                try
+                {
+                    using (StreamReader reader = new StreamReader(files[i]))
+                    {
+                        string first = reader.ReadLine();
+                        if (first != null && first.Trim() == "DARKVALE_SAVE|1") return true;
+                    }
+                }
+                catch { }
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    bool IsMenuItemEnabled(int i)
+    {
+        if (i == 1) return gameActive;
+        if (i == 2) return HasSaves();
+        return true;
+    }
+
+    bool IsPauseItemEnabled(int i)
+    {
+        if (i == 1) return gameActive;
+        if (i == 2) return HasSaves();
+        return true;
+    }
+
+    int StepMenuItem(int current, int dir, bool menu)
+    {
+        int count = menu ? MenuItems.Length : PauseItems.Length;
+        for (int k = 0; k < count; k++)
+        {
+            current = (current + dir + count) % count;
+            bool enabled = menu ? IsMenuItemEnabled(current) : IsPauseItemEnabled(current);
+            if (enabled) return current;
+        }
+        return 0;
+    }
+
     void UpdateMenu()
     {
         Keyboard kb = Keyboard.current;
+        if (nameEntryActive)
+        {
+            UpdateNameEntry();
+            return;
+        }
+        if (savesMenuActive)
+        {
+            UpdateSavesMenu();
+            return;
+        }
         if (kb.wKey.wasPressedThisFrame || kb.upArrowKey.wasPressedThisFrame)
         {
-            menuIndex = (menuIndex + MenuItems.Length - 1) % MenuItems.Length;
+            menuIndex = StepMenuItem(menuIndex, -1, true);
             menuMessage = "";
             RefreshMenu();
         }
         else if (kb.sKey.wasPressedThisFrame || kb.downArrowKey.wasPressedThisFrame)
         {
-            menuIndex = (menuIndex + 1) % MenuItems.Length;
+            menuIndex = StepMenuItem(menuIndex, 1, true);
             menuMessage = "";
             RefreshMenu();
         }
         else if (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame)
         {
+            if (!IsMenuItemEnabled(menuIndex))
+            {
+                menuMessage = menuIndex == 1 ? "NO GAME TO SAVE" : "NO SAVE FOUND";
+                RefreshMenu();
+                return;
+            }
             if (menuIndex == 0)
             {
                 menuMessage = "";
@@ -429,13 +512,11 @@ public class World : MonoBehaviour
             }
             else if (menuIndex == 1)
             {
-                SaveGame();
-                RefreshMenu();
+                BeginNameEntry(true, false);
             }
             else if (menuIndex == 2)
             {
-                if (LoadGame()) return;
-                RefreshMenu();
+                OpenSavesMenu();
             }
             else ExitGame();
             return;
@@ -457,6 +538,9 @@ public class World : MonoBehaviour
         phase = Phase.Pause;
         pauseIndex = 0;
         menuMessage = "";
+        savesMenuActive = false;
+        nameEntryActive = false;
+        deleteConfirmIndex = -1;
         ShowPause();
     }
 
@@ -470,7 +554,8 @@ public class World : MonoBehaviour
 
     void RefreshPause()
     {
-        System.Array.Clear(fuel, 0, fuel.Length);
+        if (!IsPauseItemEnabled(pauseIndex)) pauseIndex = 0;
+        Clear();
         DrawPauseText();
         Simulate();
         Render();
@@ -486,7 +571,9 @@ public class World : MonoBehaviour
         for (int i = 0; i < PauseItems.Length; i++)
         {
             bool selected = i == pauseIndex;
-            DrawText(PauseItems[i], CenterX(PauseItems[i]), top + step * i, selected ? logoColor : menuColor, selected);
+            bool enabled = IsPauseItemEnabled(i);
+            Color32 color = !enabled ? disabledColor : selected ? logoColor : menuColor;
+            DrawText(PauseItems[i], CenterX(PauseItems[i]), top + step * i, color, selected && enabled);
         }
         if (!string.IsNullOrEmpty(menuMessage))
         {
@@ -498,6 +585,16 @@ public class World : MonoBehaviour
     void UpdatePause()
     {
         Keyboard kb = Keyboard.current;
+        if (nameEntryActive)
+        {
+            UpdateNameEntry();
+            return;
+        }
+        if (savesMenuActive)
+        {
+            UpdateSavesMenu();
+            return;
+        }
         if (kb.pKey.wasPressedThisFrame || kb.escapeKey.wasPressedThisFrame)
         {
             ResumeGame();
@@ -506,29 +603,27 @@ public class World : MonoBehaviour
 
         if (kb.wKey.wasPressedThisFrame || kb.upArrowKey.wasPressedThisFrame)
         {
-            pauseIndex = (pauseIndex + PauseItems.Length - 1) % PauseItems.Length;
+            pauseIndex = StepMenuItem(pauseIndex, -1, false);
             menuMessage = "";
             RefreshPause();
         }
         else if (kb.sKey.wasPressedThisFrame || kb.downArrowKey.wasPressedThisFrame)
         {
-            pauseIndex = (pauseIndex + 1) % PauseItems.Length;
+            pauseIndex = StepMenuItem(pauseIndex, 1, false);
             menuMessage = "";
             RefreshPause();
         }
         else if (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame)
         {
+            if (!IsPauseItemEnabled(pauseIndex))
+            {
+                menuMessage = pauseIndex == 1 ? "NO GAME TO SAVE" : "NO SAVE FOUND";
+                RefreshPause();
+                return;
+            }
             if (pauseIndex == 0) ResumeGame();
-            else if (pauseIndex == 1)
-            {
-                SaveGame();
-                RefreshPause();
-            }
-            else if (pauseIndex == 2)
-            {
-                if (LoadGame()) return;
-                RefreshPause();
-            }
+            else if (pauseIndex == 1) BeginNameEntry(true, false);
+            else if (pauseIndex == 2) OpenSavesMenu();
             else QuitToMenu();
             return;
         }
@@ -544,25 +639,521 @@ public class World : MonoBehaviour
     {
         menuIndex = 0;
         menuMessage = "";
+        savesMenuActive = false;
+        nameEntryActive = false;
+        deleteConfirmIndex = -1;
         ShowMenu();
     }
 
     void ResumeGame()
     {
         menuMessage = "";
+        savesMenuActive = false;
+        nameEntryActive = false;
+        deleteConfirmIndex = -1;
         phase = Phase.Game;
         RedrawGame();
         if (bannerActive) DrawLayerBanner();
     }
 
+    void RefreshSub()
+    {
+        Clear();
+        if (nameEntryActive) DrawNameEntryText();
+        else if (savesMenuActive) DrawSavesMenuText();
+        else if (phase == Phase.Pause) DrawPauseText();
+        else DrawMenuText();
+        Simulate();
+        Render();
+    }
+
+    void OpenSavesMenu()
+    {
+        RefreshSaveEntries();
+        savesMenuActive = true;
+        nameEntryActive = false;
+        deleteConfirmIndex = -1;
+        menuMessage = "";
+        savesIndex = 0;
+        RefreshSub();
+    }
+
+    void CloseSavesMenu()
+    {
+        savesMenuActive = false;
+        nameEntryActive = false;
+        deleteConfirmIndex = -1;
+        menuMessage = "";
+        if (phase == Phase.Pause) RefreshPause();
+        else RefreshMenu();
+    }
+
+    void DrawSavesMenuText()
+    {
+        int titleY = rows / 8;
+        int listTop = Mathf.RoundToInt(rows * 0.30f);
+        int step = 9;
+        int hintY = rows - 20;
+        int messageY = hintY - 11;
+        int listBottom = hintY - 22;
+
+        DrawText("SAVES", CenterX("SAVES"), titleY, logoColor, true);
+
+        int visibleRows = Mathf.Max(1, (listBottom - listTop) / step + 1);
+        int start = 0;
+        if (savesIndex >= visibleRows) start = savesIndex - visibleRows + 1;
+        if (start > saveEntries.Count - visibleRows) start = Mathf.Max(0, saveEntries.Count - visibleRows);
+
+        if (saveEntries.Count == 0)
+        {
+            DrawText("NO SAVES", CenterX("NO SAVES"), listTop, disabledColor, false);
+        }
+        else
+        {
+            int listX = Mathf.Max(2, cols / 2 - 80);
+            int infoX = listX + 104;
+            for (int k = 0; k < visibleRows; k++)
+            {
+                int i = start + k;
+                if (i >= saveEntries.Count) break;
+                bool sel = i == savesIndex;
+                SaveEntry e = saveEntries[i];
+                int y = listTop + k * step;
+                Color32 color = sel ? logoColor : menuColor;
+                string label = (sel ? "> " : "  ") + e.Name;
+                DrawText(label, listX, y, color, sel);
+                string info = e.Layer == 1 ? "OUTSIDE" : "LEVEL " + (e.Layer - 1);
+                DrawText(info, infoX, y, sel ? logoColor : slotLabelColor, false);
+            }
+        }
+
+        string line1 = "ENTER LOAD  N NEW SAVE  R RENAME";
+        int x1 = CenterX(line1);
+        DrawText("ENTER LOAD  ", x1, hintY, menuColor, false);
+        DrawText("N NEW SAVE", x1 + 12 * Advance, hintY, gameActive ? menuColor : disabledColor, false);
+        DrawText("  R RENAME", x1 + 22 * Advance, hintY, saveEntries.Count > 0 ? menuColor : disabledColor, false);
+
+        string line2 = "D DELETE   ESC BACK";
+        int x2 = CenterX(line2);
+        bool hasEntries = saveEntries.Count > 0;
+        DrawText("D DELETE", x2, hintY + 9, hasEntries ? menuColor : disabledColor, false);
+        DrawText("   ESC BACK", x2 + 8 * Advance, hintY + 9, menuColor, false);
+
+        if (!string.IsNullOrEmpty(menuMessage))
+        {
+            DrawText(menuMessage, CenterX(menuMessage), messageY, menuColor, false);
+        }
+    }
+
+    void UpdateSavesMenu()
+    {
+        Keyboard kb = Keyboard.current;
+        if (kb == null) return;
+
+        if (kb.escapeKey.wasPressedThisFrame)
+        {
+            CloseSavesMenu();
+            return;
+        }
+
+        int count = saveEntries.Count;
+        if (kb.wKey.wasPressedThisFrame || kb.upArrowKey.wasPressedThisFrame)
+        {
+            if (count > 0) savesIndex = (savesIndex + count - 1) % count;
+            deleteConfirmIndex = -1;
+            menuMessage = "";
+            RefreshSub();
+        }
+        else if (kb.sKey.wasPressedThisFrame || kb.downArrowKey.wasPressedThisFrame)
+        {
+            if (count > 0) savesIndex = (savesIndex + 1) % count;
+            deleteConfirmIndex = -1;
+            menuMessage = "";
+            RefreshSub();
+        }
+        else if (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame)
+        {
+            deleteConfirmIndex = -1;
+            if (count == 0)
+            {
+                menuMessage = "NO SAVE FOUND";
+                RefreshSub();
+            }
+            else if (LoadSavePath(saveEntries[savesIndex].Path))
+            {
+                return;
+            }
+            else
+            {
+                RefreshSub();
+            }
+        }
+        else if (kb.nKey.wasPressedThisFrame)
+        {
+            deleteConfirmIndex = -1;
+            if (!gameActive)
+            {
+                menuMessage = "NO GAME TO SAVE";
+                RefreshSub();
+            }
+            else
+            {
+                BeginNameEntry(true, true);
+            }
+        }
+        else if (kb.rKey.wasPressedThisFrame)
+        {
+            deleteConfirmIndex = -1;
+            if (count == 0)
+            {
+                menuMessage = "NO SAVE FOUND";
+                RefreshSub();
+            }
+            else
+            {
+                BeginNameEntry(false, true);
+            }
+        }
+        else if (kb.dKey.wasPressedThisFrame || kb.deleteKey.wasPressedThisFrame)
+        {
+            if (count == 0)
+            {
+                menuMessage = "NO SAVE FOUND";
+                RefreshSub();
+            }
+            else if (deleteConfirmIndex == savesIndex)
+            {
+                DeleteSelectedSave();
+            }
+            else
+            {
+                deleteConfirmIndex = savesIndex;
+                menuMessage = "PRESS D AGAIN TO DELETE";
+                RefreshSub();
+            }
+        }
+    }
+
+    void BeginNameEntry(bool isNew, bool fromSaves)
+    {
+        if (!isNew && (savesIndex < 0 || savesIndex >= saveEntries.Count)) return;
+        nameEntryActive = true;
+        nameEntryNew = isNew;
+        nameEntryFromSaves = fromSaves;
+        deleteConfirmIndex = -1;
+        menuMessage = "";
+        if (isNew)
+        {
+            RefreshSaveEntries();
+            nameInput = DefaultSaveName();
+        }
+        else
+        {
+            nameInput = saveEntries[savesIndex].Name;
+        }
+        RefreshSub();
+    }
+
+    string DefaultSaveName()
+    {
+        for (int n = 1; n < 1000; n++)
+        {
+            string candidate = "SAVE " + n;
+            bool used = false;
+            for (int i = 0; i < saveEntries.Count; i++)
+            {
+                if (string.Equals(saveEntries[i].Name, candidate, System.StringComparison.OrdinalIgnoreCase))
+                {
+                    used = true;
+                    break;
+                }
+            }
+            if (used) continue;
+            if (!File.Exists(SavePathForName(candidate))) return candidate;
+        }
+        return "SAVE";
+    }
+
+    void DrawNameEntryText()
+    {
+        string title = nameEntryNew ? "SAVE NAME" : "RENAME SAVE";
+        DrawText(title, CenterX(title), rows / 5, logoColor, true);
+        string shown = "> " + nameInput + " <";
+        DrawText(shown, CenterX(shown), Mathf.RoundToInt(rows * 0.42f), logoColor, false);
+        int hintY = rows - 26;
+        DrawText("ENTER CONFIRM   ESC CANCEL", CenterX("ENTER CONFIRM   ESC CANCEL"), hintY, menuColor, false);
+        DrawText("BACKSPACE DELETE", CenterX("BACKSPACE DELETE"), hintY + 9, menuColor, false);
+        if (!string.IsNullOrEmpty(menuMessage))
+        {
+            DrawText(menuMessage, CenterX(menuMessage), Mathf.RoundToInt(rows * 0.56f), menuColor, false);
+        }
+    }
+
+    void UpdateNameEntry()
+    {
+        Keyboard kb = Keyboard.current;
+        if (kb == null) return;
+
+        if (kb.escapeKey.wasPressedThisFrame)
+        {
+            nameEntryActive = false;
+            menuMessage = "";
+            if (savesMenuActive) RefreshSub();
+            else if (phase == Phase.Pause) RefreshPause();
+            else RefreshMenu();
+            return;
+        }
+        if (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame)
+        {
+            ConfirmNameEntry();
+            return;
+        }
+
+        bool changed = false;
+        if (kb.backspaceKey.wasPressedThisFrame && nameInput.Length > 0)
+        {
+            nameInput = nameInput.Substring(0, nameInput.Length - 1);
+            changed = true;
+        }
+
+        foreach (var key in kb.allKeys)
+        {
+            if (!key.wasPressedThisFrame) continue;
+            Key code = key.keyCode;
+            char ch = '\0';
+            if (code >= Key.A && code <= Key.Z) ch = (char)('A' + (code - Key.A));
+            else if (code >= Key.Digit1 && code <= Key.Digit9) ch = (char)('1' + (code - Key.Digit1));
+            else if (code == Key.Digit0) ch = '0';
+            else if (code == Key.Space) ch = ' ';
+            else if (code == Key.Minus) ch = '-';
+            if (ch == '\0') continue;
+            if (nameInput.Length >= 14) continue;
+            nameInput += ch;
+            changed = true;
+        }
+
+        if (changed)
+        {
+            menuMessage = "";
+            RefreshSub();
+        }
+    }
+
+    void ConfirmNameEntry()
+    {
+        string name = NormalizeName(nameInput);
+        if (name.Length == 0)
+        {
+            menuMessage = "NAME IS EMPTY";
+            RefreshSub();
+            return;
+        }
+
+        if (nameEntryNew)
+        {
+            if (!gameActive)
+            {
+                menuMessage = "NO GAME TO SAVE";
+                RefreshSub();
+                return;
+            }
+            string path = SavePathForName(name);
+            if (!SaveGameTo(name, path))
+            {
+                RefreshSub();
+                return;
+            }
+            nameEntryActive = false;
+            if (nameEntryFromSaves)
+            {
+                RefreshSaveEntries();
+                savesIndex = 0;
+                string full = Path.GetFullPath(path);
+                for (int i = 0; i < saveEntries.Count; i++)
+                {
+                    if (string.Equals(Path.GetFullPath(saveEntries[i].Path), full, System.StringComparison.OrdinalIgnoreCase))
+                    {
+                        savesIndex = i;
+                        break;
+                    }
+                }
+                menuMessage = "GAME SAVED";
+                RefreshSub();
+            }
+            else
+            {
+                savesMenuActive = false;
+                if (phase == Phase.Pause) RefreshPause();
+                else RefreshMenu();
+            }
+        }
+        else
+        {
+            if (savesIndex < 0 || savesIndex >= saveEntries.Count)
+            {
+                nameEntryActive = false;
+                RefreshSub();
+                return;
+            }
+            SaveEntry entry = saveEntries[savesIndex];
+            string newPath = SavePathForName(name);
+            bool sameFile = string.Equals(Path.GetFullPath(newPath), Path.GetFullPath(entry.Path), System.StringComparison.OrdinalIgnoreCase);
+            if (!sameFile && File.Exists(newPath))
+            {
+                menuMessage = "NAME IN USE";
+                RefreshSub();
+                return;
+            }
+            try
+            {
+                string[] lines = File.ReadAllLines(entry.Path, Encoding.UTF8);
+                List<string> outLines = new List<string>();
+                bool replaced = false;
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    if (lines[i].StartsWith("name|"))
+                    {
+                        outLines.Add("name|" + name);
+                        replaced = true;
+                    }
+                    else outLines.Add(lines[i]);
+                }
+                if (!replaced) outLines.Insert(1, "name|" + name);
+                File.WriteAllText(newPath, string.Join("\n", outLines.ToArray()) + "\n", new UTF8Encoding(false));
+                if (!sameFile) File.Delete(entry.Path);
+                nameEntryActive = false;
+                RefreshSaveEntries();
+                if (savesIndex >= saveEntries.Count) savesIndex = Mathf.Max(0, saveEntries.Count - 1);
+                string full = Path.GetFullPath(newPath);
+                for (int i = 0; i < saveEntries.Count; i++)
+                {
+                    if (string.Equals(Path.GetFullPath(saveEntries[i].Path), full, System.StringComparison.OrdinalIgnoreCase))
+                    {
+                        savesIndex = i;
+                        break;
+                    }
+                }
+                menuMessage = "SAVE RENAMED";
+                RefreshSub();
+            }
+            catch
+            {
+                menuMessage = "RENAME FAILED";
+                RefreshSub();
+            }
+        }
+    }
+
+    void DeleteSelectedSave()
+    {
+        if (savesIndex < 0 || savesIndex >= saveEntries.Count) return;
+        try
+        {
+            File.Delete(saveEntries[savesIndex].Path);
+            deleteConfirmIndex = -1;
+            RefreshSaveEntries();
+            if (savesIndex >= saveEntries.Count) savesIndex = Mathf.Max(0, saveEntries.Count - 1);
+            menuMessage = "SAVE DELETED";
+            RefreshSub();
+        }
+        catch
+        {
+            deleteConfirmIndex = -1;
+            menuMessage = "DELETE FAILED";
+            RefreshSub();
+        }
+    }
+
+    void RefreshSaveEntries()
+    {
+        saveEntries.Clear();
+        try
+        {
+            string dir = SaveDirectory();
+            if (!Directory.Exists(dir)) return;
+            string[] files = Directory.GetFiles(dir, "*.txt");
+            for (int i = 0; i < files.Length; i++)
+            {
+                SaveEntry entry = ReadSaveEntry(files[i]);
+                if (entry != null) saveEntries.Add(entry);
+            }
+            saveEntries.Sort(delegate (SaveEntry a, SaveEntry b) { return b.Ticks.CompareTo(a.Ticks); });
+        }
+        catch
+        {
+            saveEntries.Clear();
+        }
+    }
+
+    SaveEntry ReadSaveEntry(string path)
+    {
+        try
+        {
+            string[] lines = File.ReadAllLines(path, Encoding.UTF8);
+            if (lines.Length == 0 || lines[0].Trim() != "DARKVALE_SAVE|1") return null;
+            string name = "";
+            int layer = 1;
+            for (int i = 1; i < lines.Length && i < 16; i++)
+            {
+                string line = lines[i];
+                if (line.StartsWith("name|")) name = line.Substring(5);
+                else if (line.StartsWith("layer|")) int.TryParse(line.Substring(6), NumberStyles.Integer, CultureInfo.InvariantCulture, out layer);
+                else if (line == "end") break;
+            }
+            if (string.IsNullOrEmpty(name)) name = Path.GetFileNameWithoutExtension(path).Replace('_', ' ');
+            name = NormalizeName(name);
+            if (name.Length > 14) name = name.Substring(0, 14).Trim();
+            if (name.Length == 0) name = "SAVE";
+            SaveEntry entry = new SaveEntry();
+            entry.Path = path;
+            entry.Name = name;
+            entry.Layer = layer;
+            entry.Ticks = File.GetLastWriteTimeUtc(path).Ticks;
+            return entry;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    static string NormalizeName(string s)
+    {
+        if (s == null) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < s.Length; i++)
+        {
+            char c = char.ToUpperInvariant(s[i]);
+            if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' || c == '-') sb.Append(c);
+            else if (c == '_') sb.Append(' ');
+        }
+        string r = sb.ToString().Trim();
+        while (r.IndexOf("  ", System.StringComparison.Ordinal) >= 0) r = r.Replace("  ", " ");
+        if (r.Length > 14) r = r.Substring(0, 14).Trim();
+        return r;
+    }
+
+    static string SaveFileStem(string name)
+    {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < name.Length; i++)
+        {
+            char c = name[i];
+            if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-') sb.Append(c);
+            else if (c == ' ') sb.Append('_');
+        }
+        if (sb.Length == 0) sb.Append("SAVE");
+        return sb.ToString();
+    }
+
+    string SavePathForName(string name)
+    {
+        return Path.Combine(SaveDirectory(), SaveFileStem(name) + ".txt");
+    }
+
     string SaveDirectory()
     {
         return Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData), "DarkVale", "Saves");
-    }
-
-    string SavePath()
-    {
-        return Path.Combine(SaveDirectory(), "save.txt");
     }
 
     static string Inv(int v)
@@ -677,7 +1268,7 @@ public class World : MonoBehaviour
         return a;
     }
 
-    bool SaveGame()
+    bool SaveGameTo(string displayName, string path)
     {
         if (!gameActive || (phase != Phase.Pause && phase != Phase.Menu))
         {
@@ -690,6 +1281,7 @@ public class World : MonoBehaviour
             Directory.CreateDirectory(SaveDirectory());
             StringBuilder sb = new StringBuilder();
             sb.Append("DARKVALE_SAVE|1\n");
+            sb.Append("name|").Append(displayName).Append('\n');
             sb.Append("seed|").Append(seed.ToString(CultureInfo.InvariantCulture)).Append('\n');
             sb.Append("player|").Append(Inv(playerX)).Append('|').Append(Inv(playerY)).Append('\n');
             sb.Append("map|").Append(Inv(mapWidth)).Append('|').Append(Inv(mapHeight)).Append('\n');
@@ -753,7 +1345,7 @@ public class World : MonoBehaviour
 
             sb.Append("seen|").Append(EncodeBits(seen)).Append('\n');
             sb.Append("end\n");
-            File.WriteAllText(SavePath(), sb.ToString(), new UTF8Encoding(false));
+            File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
             menuMessage = "GAME SAVED";
             return true;
         }
@@ -950,6 +1542,9 @@ public class World : MonoBehaviour
         inventorySelected = 0;
         inventoryPane = 0;
         bodySelected = 0;
+        savesMenuActive = false;
+        nameEntryActive = false;
+        deleteConfirmIndex = -1;
         bannerActive = false;
         bannerTime = 0f;
         mapChanged = false;
@@ -1036,9 +1631,8 @@ public class World : MonoBehaviour
         RenderGame();
     }
 
-    bool LoadGame()
+    bool LoadSavePath(string path)
     {
-        string path = SavePath();
         if (!File.Exists(path))
         {
             menuMessage = "NO SAVE FOUND";
@@ -1138,6 +1732,9 @@ public class World : MonoBehaviour
     {
         phase = Phase.Menu;
         bannerActive = false;
+        savesMenuActive = false;
+        nameEntryActive = false;
+        deleteConfirmIndex = -1;
         Clear();
         DrawMenuText();
         Simulate();
@@ -1146,7 +1743,8 @@ public class World : MonoBehaviour
 
     void RefreshMenu()
     {
-        System.Array.Clear(fuel, 0, fuel.Length);
+        if (!IsMenuItemEnabled(menuIndex)) menuIndex = 0;
+        Clear();
         DrawMenuText();
         Simulate();
         Render();
@@ -1163,7 +1761,9 @@ public class World : MonoBehaviour
         for (int i = 0; i < MenuItems.Length; i++)
         {
             bool selected = i == menuIndex;
-            DrawText(MenuItems[i], CenterX(MenuItems[i]), top + step * i, selected ? logoColor : menuColor, selected);
+            bool enabled = IsMenuItemEnabled(i);
+            Color32 color = !enabled ? disabledColor : selected ? logoColor : menuColor;
+            DrawText(MenuItems[i], CenterX(MenuItems[i]), top + step * i, color, selected && enabled);
         }
         if (!string.IsNullOrEmpty(menuMessage))
         {
@@ -1447,6 +2047,9 @@ public class World : MonoBehaviour
         phase = Phase.Game;
         gameActive = true;
         menuMessage = "";
+        savesMenuActive = false;
+        nameEntryActive = false;
+        deleteConfirmIndex = -1;
         cameraFocus = false;
         camT = 0f;
         camVel = 0f;
@@ -2721,7 +3324,7 @@ public class World : MonoBehaviour
         int floorCells = 0;
         for (int i = 0; i < total; i++) if (mapCells[i]) floorCells++;
         int depth = Mathf.Max(1, currentLayer - 1);
-        int count = currentLayer == 1 ? 0 : Mathf.Clamp(1 + (depth + 1) / 3 + floorCells / 220, 2, 14);
+        int count = currentLayer == 1 ? 0 : Mathf.Clamp(1 + depth / 2 + floorCells / 500, 2, 12);
         int placed = 0;
         int guard = 0;
         while (placed < count && guard < total * 8)
@@ -3146,7 +3749,7 @@ public class World : MonoBehaviour
             if (o == e || o.Hp <= 0 || o.State != EnemyState.Asleep) continue;
             int dx = o.X - e.X;
             int dy = o.Y - e.Y;
-            if (dx * dx + dy * dy > 25) continue;
+            if (dx * dx + dy * dy > 9) continue;
             Alert(o);
         }
     }

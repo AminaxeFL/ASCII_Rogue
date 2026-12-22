@@ -78,9 +78,9 @@ public class Enemy
                 e.Name = "rat";
                 e.Glyph = 'r';
                 e.MaxHp = e.Hp = 2;
-                e.Accuracy = 3;
+                e.Accuracy = 2;
                 e.Evasion = 5;
-                e.DamageSides = 3;
+                e.DamageSides = 2;
                 e.Sight = 6;
                 e.NoticeRange = 3;
                 break;
@@ -89,9 +89,9 @@ public class Enemy
                 e.Name = "bat";
                 e.Glyph = 'b';
                 e.MaxHp = e.Hp = 2;
-                e.Accuracy = 3;
+                e.Accuracy = 2;
                 e.Evasion = 6;
-                e.DamageSides = 3;
+                e.DamageSides = 2;
                 e.Sight = 8;
                 e.NoticeRange = 5;
                 e.Erratic = true;
@@ -101,7 +101,7 @@ public class Enemy
                 e.Name = "goblin";
                 e.Glyph = 'g';
                 e.MaxHp = e.Hp = 4;
-                e.Accuracy = 5;
+                e.Accuracy = 4;
                 e.Evasion = 3;
                 e.DamageSides = 5;
                 e.Sight = 7;
@@ -206,9 +206,9 @@ public class Enemy
                 e.Name = "kobold";
                 e.Glyph = 'k';
                 e.MaxHp = e.Hp = 3;
-                e.Accuracy = 4;
+                e.Accuracy = 3;
                 e.Evasion = 3;
-                e.DamageSides = 4;
+                e.DamageSides = 3;
                 e.Sight = 7;
                 e.NoticeRange = 4;
                 break;
