@@ -17,6 +17,19 @@ public class Island
     public int StartX { get; private set; }
     public int StartY { get; private set; }
 
+    public void Restore(int width, int height, bool[] cells, byte[] props, bool[] path, int entryX, int entryY, int startX, int startY)
+    {
+        Width = width;
+        Height = height;
+        Cells = cells;
+        Props = props;
+        Path = path;
+        EntryX = entryX;
+        EntryY = entryY;
+        StartX = startX;
+        StartY = startY;
+    }
+
     public void Generate(int width, int height)
     {
         Width = width;

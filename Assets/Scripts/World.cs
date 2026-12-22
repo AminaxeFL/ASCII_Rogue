@@ -1,4 +1,7 @@
 using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
 using Unity.Collections;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -6,7 +9,93 @@ using UnityEngine.UI;
 
 public class World : MonoBehaviour
 {
-    enum Phase { Intro, Menu, Game, Pause, Dead }
+    enum Phase { Intro, Menu, Game, Pause, Dead, End }
+
+    class Item
+    {
+        public string Name;
+        public string Short;
+        public char Glyph;
+        public Color32 Color;
+        public int Slot;
+        public int Armour;
+        public int Damage;
+        public int Accuracy;
+        public int Heal;
+        public int Tier;
+        public bool Weapon;
+        public bool Potion;
+    }
+
+    class SaveData
+    {
+        public uint Seed = 1;
+        public int PlayerX;
+        public int PlayerY;
+        public int MapWidth;
+        public int MapHeight;
+        public int CurrentLayer;
+        public int EntryIndex;
+        public int HatchIndex;
+        public int StairIndex;
+        public int IslandEntryIndex;
+        public int MinotaurShiftCounter;
+        public int RegenCounter;
+        public bool CameraFocus;
+        public float CamT;
+        public float CamVel;
+        public float Timer;
+        public int HealthCurrent;
+        public int HealthBonus;
+        public List<string> Log = new List<string>();
+        public int IslandWidth;
+        public int IslandHeight;
+        public int IslandEntryX;
+        public int IslandEntryY;
+        public int IslandStartX;
+        public int IslandStartY;
+        public bool[] IslandCells;
+        public byte[] IslandProps;
+        public bool[] IslandPath;
+        public List<bool[]> Maps = new List<bool[]>();
+        public List<int> Hatches = new List<int>();
+        public List<int> Stairs = new List<int>();
+        public List<byte[]> Chests = new List<byte[]>();
+        public List<Item> Inventory = new List<Item>();
+        public Item[] Equipped = new Item[EquipSlots];
+        public List<Dictionary<int, List<Item>>> Floor = new List<Dictionary<int, List<Item>>>();
+        public List<Enemy> Enemies = new List<Enemy>();
+        public bool[] Seen;
+    }
+
+    const int SlotHead = 0;
+    const int SlotNeck = 1;
+    const int SlotChest = 2;
+    const int SlotTorso = 3;
+    const int SlotArmL = 4;
+    const int SlotArmR = 5;
+    const int SlotHandL = 6;
+    const int SlotHandR = 7;
+    const int SlotLegL = 8;
+    const int SlotLegR = 9;
+    const int SlotFootL = 10;
+    const int SlotFootR = 11;
+    const int BodySlots = 12;
+    const int SlotWeapon = 12;
+    const int SlotShield = 13;
+    const int SlotRing = 14;
+    const int SlotCloak = 15;
+    const int EquipSlots = 16;
+    const int InventorySlots = 25;
+    const int CaveFirstLevel = 10;
+    const int CaveLastLevel = 19;
+    const int MinotaurLevel = 20;
+    const int MinotaurLayer = MinotaurLevel + 1;
+    const int WallShiftTurns = 4;
+
+    static readonly string[] SlotNames = { "HEAD", "NECK", "CHEST", "TORSO", "ARM L", "ARM R", "HAND L", "HAND R", "LEG L", "LEG R", "FOOT L", "FOOT R", "WEAPON", "SHIELD", "RING", "CLOAK" };
+    static readonly float[] BodyCol = { 0f, 0f, 0f, 0f, -1f, 1f, -1f, 1f, -0.5f, 0.5f, -0.5f, 0.5f, -2f, -2f, 2f, 2f };
+    static readonly int[] BodyRow = { 0, 1, 2, 3, 2, 2, 3, 3, 4, 4, 5, 5, 2, 3, 2, 3 };
 
     [SerializeField] Dungeon dungeon;
     [SerializeField] Health health;
@@ -46,6 +135,14 @@ public class World : MonoBehaviour
     [SerializeField] Color hudTextColor = new Color(0.9f, 0.9f, 0.9f, 1f);
     [SerializeField] Color hudShadowColor = new Color(0f, 0f, 0f, 1f);
     [SerializeField] Color enemyColor = new Color(0.82f, 0.26f, 0.2f, 1f);
+    [SerializeField] Color chestColor = new Color(0.9f, 0.66f, 0.2f, 1f);
+    [SerializeField] Color lootArmourColor = new Color(0.82f, 0.84f, 0.9f, 1f);
+    [SerializeField] Color lootWeaponColor = new Color(0.9f, 0.86f, 0.7f, 1f);
+    [SerializeField] Color lootPotionColor = new Color(0.55f, 0.85f, 0.55f, 1f);
+    [SerializeField] Color panelFrameColor = Color.white;
+    [SerializeField] Color selectionColor = new Color(0.17f, 0.15f, 0.08f, 1f);
+    [SerializeField] Color dividerColor = new Color(0.32f, 0.34f, 0.4f, 1f);
+    [SerializeField] Color slotLabelColor = new Color(0.28f, 0.29f, 0.33f, 1f);
 
     const int GlyphWidth = 5;
     const int GlyphHeight = 7;
@@ -53,8 +150,8 @@ public class World : MonoBehaviour
     const int RowStride = 6;
     const string Title = "Dark Vale";
     const string PauseTitle = "PAUSED";
-    static readonly string[] MenuItems = { "NEW GAME", "EXIT" };
-    static readonly string[] PauseItems = { "CONTINUE", "QUIT" };
+    static readonly string[] MenuItems = { "NEW GAME", "SAVE GAME", "LOAD GAME", "EXIT" };
+    static readonly string[] PauseItems = { "CONTINUE", "SAVE GAME", "LOAD GAME", "QUIT" };
 
     const int PlayerAccuracy = 7;
     const int PlayerEvasion = 4;
@@ -157,6 +254,8 @@ public class World : MonoBehaviour
     Phase phase = Phase.Intro;
     int menuIndex;
     int pauseIndex;
+    bool gameActive;
+    string menuMessage = "";
     int playerX;
     int playerY;
     bool[] visible;
@@ -181,6 +280,10 @@ public class World : MonoBehaviour
     int hatchIndex = -1;
     int stairIndex = -1;
     int islandEntryIndex = -1;
+    int minotaurShiftCounter;
+    bool mapChanged;
+    int[] shiftSeen;
+    int[] shiftQueue;
     List<bool[]> dungeonMaps = new List<bool[]>();
     List<int> dungeonHatches = new List<int>();
     List<int> dungeonStairs = new List<int>();
@@ -214,6 +317,20 @@ public class World : MonoBehaviour
     bool resting;
     float restTimer;
     const float restStep = 0.05f;
+    byte[] mapChests;
+    List<byte[]> dungeonChests = new List<byte[]>();
+    List<Item> inventory = new List<Item>();
+    List<Dictionary<int, List<Item>>> floorItems = new List<Dictionary<int, List<Item>>>();
+    Item[] equipped = new Item[EquipSlots];
+    List<Item> lootTable = new List<Item>();
+    bool lootPanelActive;
+    int lootPanelCell = -1;
+    List<string> lootLines = new List<string>();
+    List<Color32> lootColors = new List<Color32>();
+    bool inventoryActive;
+    int inventorySelected;
+    int inventoryPane;
+    int bodySelected;
 
     void Start()
     {
@@ -254,7 +371,7 @@ public class World : MonoBehaviour
         {
             UpdatePause();
         }
-        else if (phase == Phase.Dead)
+        else if (phase == Phase.Dead || phase == Phase.End)
         {
             UpdateDead();
         }
@@ -294,16 +411,32 @@ public class World : MonoBehaviour
         if (kb.wKey.wasPressedThisFrame || kb.upArrowKey.wasPressedThisFrame)
         {
             menuIndex = (menuIndex + MenuItems.Length - 1) % MenuItems.Length;
+            menuMessage = "";
             RefreshMenu();
         }
         else if (kb.sKey.wasPressedThisFrame || kb.downArrowKey.wasPressedThisFrame)
         {
             menuIndex = (menuIndex + 1) % MenuItems.Length;
+            menuMessage = "";
             RefreshMenu();
         }
         else if (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame)
         {
-            if (menuIndex == 0) StartGame();
+            if (menuIndex == 0)
+            {
+                menuMessage = "";
+                StartGame();
+            }
+            else if (menuIndex == 1)
+            {
+                SaveGame();
+                RefreshMenu();
+            }
+            else if (menuIndex == 2)
+            {
+                if (LoadGame()) return;
+                RefreshMenu();
+            }
             else ExitGame();
             return;
         }
@@ -323,6 +456,7 @@ public class World : MonoBehaviour
         resting = false;
         phase = Phase.Pause;
         pauseIndex = 0;
+        menuMessage = "";
         ShowPause();
     }
 
@@ -354,6 +488,11 @@ public class World : MonoBehaviour
             bool selected = i == pauseIndex;
             DrawText(PauseItems[i], CenterX(PauseItems[i]), top + step * i, selected ? logoColor : menuColor, selected);
         }
+        if (!string.IsNullOrEmpty(menuMessage))
+        {
+            int msgY = Mathf.Min(top + step * PauseItems.Length + 1, rows - GlyphHeight - 1);
+            DrawText(menuMessage, CenterX(menuMessage), msgY, menuColor, false);
+        }
     }
 
     void UpdatePause()
@@ -368,16 +507,28 @@ public class World : MonoBehaviour
         if (kb.wKey.wasPressedThisFrame || kb.upArrowKey.wasPressedThisFrame)
         {
             pauseIndex = (pauseIndex + PauseItems.Length - 1) % PauseItems.Length;
+            menuMessage = "";
             RefreshPause();
         }
         else if (kb.sKey.wasPressedThisFrame || kb.downArrowKey.wasPressedThisFrame)
         {
             pauseIndex = (pauseIndex + 1) % PauseItems.Length;
+            menuMessage = "";
             RefreshPause();
         }
         else if (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame)
         {
             if (pauseIndex == 0) ResumeGame();
+            else if (pauseIndex == 1)
+            {
+                SaveGame();
+                RefreshPause();
+            }
+            else if (pauseIndex == 2)
+            {
+                if (LoadGame()) return;
+                RefreshPause();
+            }
             else QuitToMenu();
             return;
         }
@@ -392,14 +543,526 @@ public class World : MonoBehaviour
     void QuitToMenu()
     {
         menuIndex = 0;
+        menuMessage = "";
         ShowMenu();
     }
 
     void ResumeGame()
     {
+        menuMessage = "";
         phase = Phase.Game;
         RedrawGame();
         if (bannerActive) DrawLayerBanner();
+    }
+
+    string SaveDirectory()
+    {
+        return Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData), "DarkVale", "Saves");
+    }
+
+    string SavePath()
+    {
+        return Path.Combine(SaveDirectory(), "save.txt");
+    }
+
+    static string Inv(int v)
+    {
+        return v.ToString(CultureInfo.InvariantCulture);
+    }
+
+    static string Inv(float v)
+    {
+        return v.ToString("R", CultureInfo.InvariantCulture);
+    }
+
+    static string EncodeItem(Item it)
+    {
+        return it.Name + "|" + it.Short + "|" + it.Glyph + "|" + it.Color.r + "|" + it.Color.g + "|" + it.Color.b + "|" + it.Color.a
+            + "|" + Inv(it.Slot) + "|" + Inv(it.Armour) + "|" + Inv(it.Damage) + "|" + Inv(it.Accuracy) + "|" + Inv(it.Heal)
+            + "|" + Inv(it.Tier) + "|" + (it.Weapon ? "1" : "0") + "|" + (it.Potion ? "1" : "0");
+    }
+
+    static Item DecodeItem(string[] p, int o)
+    {
+        Item it = new Item();
+        it.Name = p[o];
+        it.Short = p[o + 1];
+        it.Glyph = p[o + 2].Length > 0 ? p[o + 2][0] : '?';
+        it.Color = new Color32(
+            byte.Parse(p[o + 3], CultureInfo.InvariantCulture),
+            byte.Parse(p[o + 4], CultureInfo.InvariantCulture),
+            byte.Parse(p[o + 5], CultureInfo.InvariantCulture),
+            byte.Parse(p[o + 6], CultureInfo.InvariantCulture));
+        it.Slot = int.Parse(p[o + 7], CultureInfo.InvariantCulture);
+        it.Armour = int.Parse(p[o + 8], CultureInfo.InvariantCulture);
+        it.Damage = int.Parse(p[o + 9], CultureInfo.InvariantCulture);
+        it.Accuracy = int.Parse(p[o + 10], CultureInfo.InvariantCulture);
+        it.Heal = int.Parse(p[o + 11], CultureInfo.InvariantCulture);
+        it.Tier = int.Parse(p[o + 12], CultureInfo.InvariantCulture);
+        it.Weapon = p[o + 13] == "1";
+        it.Potion = p[o + 14] == "1";
+        return it;
+    }
+
+    static string EncodeEnemy(Enemy e)
+    {
+        return e.Kind + "|" + e.Name + "|" + e.Glyph + "|" + Inv(e.X) + "|" + Inv(e.Y) + "|" + Inv(e.Hp) + "|" + Inv(e.MaxHp)
+            + "|" + Inv(e.Accuracy) + "|" + Inv(e.Evasion) + "|" + Inv(e.Armour) + "|" + Inv(e.DamageSides) + "|" + Inv(e.DamageBonus)
+            + "|" + Inv(e.Sight) + "|" + Inv(e.NoticeRange) + "|" + Inv(e.FleeHp) + "|" + Inv(e.HomeX) + "|" + Inv(e.HomeY)
+            + "|" + Inv(e.TargetX) + "|" + Inv(e.TargetY) + "|" + (e.HasTarget ? "1" : "0") + "|" + Inv(e.Cooldown) + "|" + Inv(e.FleeTime)
+            + "|" + Inv(e.Memory) + "|" + (e.Broken ? "1" : "0") + "|" + Inv(e.Slow) + "|" + Inv(e.SlowTick) + "|" + (e.Erratic ? "1" : "0")
+            + "|" + e.State;
+    }
+
+    static Enemy DecodeEnemy(string[] p)
+    {
+        int o = 1;
+        Enemy e = new Enemy();
+        e.Kind = (EnemyKind)System.Enum.Parse(typeof(EnemyKind), p[o]);
+        e.Name = p[o + 1];
+        e.Glyph = p[o + 2].Length > 0 ? p[o + 2][0] : '?';
+        e.X = int.Parse(p[o + 3], CultureInfo.InvariantCulture);
+        e.Y = int.Parse(p[o + 4], CultureInfo.InvariantCulture);
+        e.Hp = int.Parse(p[o + 5], CultureInfo.InvariantCulture);
+        e.MaxHp = int.Parse(p[o + 6], CultureInfo.InvariantCulture);
+        e.Accuracy = int.Parse(p[o + 7], CultureInfo.InvariantCulture);
+        e.Evasion = int.Parse(p[o + 8], CultureInfo.InvariantCulture);
+        e.Armour = int.Parse(p[o + 9], CultureInfo.InvariantCulture);
+        e.DamageSides = int.Parse(p[o + 10], CultureInfo.InvariantCulture);
+        e.DamageBonus = int.Parse(p[o + 11], CultureInfo.InvariantCulture);
+        e.Sight = int.Parse(p[o + 12], CultureInfo.InvariantCulture);
+        e.NoticeRange = int.Parse(p[o + 13], CultureInfo.InvariantCulture);
+        e.FleeHp = int.Parse(p[o + 14], CultureInfo.InvariantCulture);
+        e.HomeX = int.Parse(p[o + 15], CultureInfo.InvariantCulture);
+        e.HomeY = int.Parse(p[o + 16], CultureInfo.InvariantCulture);
+        e.TargetX = int.Parse(p[o + 17], CultureInfo.InvariantCulture);
+        e.TargetY = int.Parse(p[o + 18], CultureInfo.InvariantCulture);
+        e.HasTarget = p[o + 19] == "1";
+        e.Cooldown = int.Parse(p[o + 20], CultureInfo.InvariantCulture);
+        e.FleeTime = int.Parse(p[o + 21], CultureInfo.InvariantCulture);
+        e.Memory = int.Parse(p[o + 22], CultureInfo.InvariantCulture);
+        e.Broken = p[o + 23] == "1";
+        e.Slow = int.Parse(p[o + 24], CultureInfo.InvariantCulture);
+        e.SlowTick = int.Parse(p[o + 25], CultureInfo.InvariantCulture);
+        e.Erratic = p[o + 26] == "1";
+        e.State = (EnemyState)System.Enum.Parse(typeof(EnemyState), p[o + 27]);
+        return e;
+    }
+
+    static string EncodeBits(bool[] a)
+    {
+        char[] c = new char[a.Length];
+        for (int i = 0; i < a.Length; i++) c[i] = a[i] ? '1' : '0';
+        return new string(c);
+    }
+
+    static bool[] DecodeBits(string s)
+    {
+        bool[] a = new bool[s.Length];
+        for (int i = 0; i < s.Length; i++) a[i] = s[i] == '1';
+        return a;
+    }
+
+    static string EncodeDigits(byte[] a)
+    {
+        char[] c = new char[a.Length];
+        for (int i = 0; i < a.Length; i++) c[i] = (char)('0' + a[i]);
+        return new string(c);
+    }
+
+    static byte[] DecodeDigits(string s)
+    {
+        byte[] a = new byte[s.Length];
+        for (int i = 0; i < s.Length; i++) a[i] = (byte)(s[i] - '0');
+        return a;
+    }
+
+    bool SaveGame()
+    {
+        if (!gameActive || (phase != Phase.Pause && phase != Phase.Menu))
+        {
+            menuMessage = "NO GAME TO SAVE";
+            return false;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(SaveDirectory());
+            StringBuilder sb = new StringBuilder();
+            sb.Append("DARKVALE_SAVE|1\n");
+            sb.Append("seed|").Append(seed.ToString(CultureInfo.InvariantCulture)).Append('\n');
+            sb.Append("player|").Append(Inv(playerX)).Append('|').Append(Inv(playerY)).Append('\n');
+            sb.Append("map|").Append(Inv(mapWidth)).Append('|').Append(Inv(mapHeight)).Append('\n');
+            sb.Append("layer|").Append(Inv(currentLayer)).Append('\n');
+            sb.Append("indices|").Append(Inv(entryIndex)).Append('|').Append(Inv(hatchIndex)).Append('|').Append(Inv(stairIndex)).Append('|').Append(Inv(islandEntryIndex)).Append('\n');
+            sb.Append("counters|").Append(Inv(minotaurShiftCounter)).Append('|').Append(Inv(regenCounter)).Append('\n');
+            sb.Append("camera|").Append(cameraFocus ? "1" : "0").Append('|').Append(Inv(camT)).Append('|').Append(Inv(camVel)).Append('\n');
+            sb.Append("clock|").Append(Inv(timer)).Append('\n');
+            sb.Append("health|").Append(Inv(health != null ? health.Current : 0)).Append('|').Append(Inv(health != null ? health.Bonus : 0)).Append('\n');
+
+            for (int i = 0; i < log.Count; i++)
+            {
+                sb.Append("log|").Append(log[i]).Append('\n');
+            }
+
+            sb.Append("island|").Append(Inv(island.Width)).Append('|').Append(Inv(island.Height)).Append('|')
+                .Append(Inv(island.EntryX)).Append('|').Append(Inv(island.EntryY)).Append('|')
+                .Append(Inv(island.StartX)).Append('|').Append(Inv(island.StartY)).Append('\n');
+            sb.Append("islandCells|").Append(EncodeBits(island.Cells)).Append('\n');
+            sb.Append("islandProps|").Append(EncodeDigits(island.Props)).Append('\n');
+            sb.Append("islandPath|").Append(EncodeBits(island.Path)).Append('\n');
+
+            sb.Append("dungeonCount|").Append(Inv(dungeonMaps.Count)).Append('\n');
+            for (int i = 0; i < dungeonMaps.Count; i++) sb.Append("dmap|").Append(EncodeBits(dungeonMaps[i])).Append('\n');
+            for (int i = 0; i < dungeonHatches.Count; i++) sb.Append("dhatch|").Append(Inv(dungeonHatches[i])).Append('\n');
+            for (int i = 0; i < dungeonStairs.Count; i++) sb.Append("dstairs|").Append(Inv(dungeonStairs[i])).Append('\n');
+            for (int i = 0; i < dungeonChests.Count; i++)
+            {
+                sb.Append("dchest|").Append(dungeonChests[i] == null ? "NONE" : EncodeDigits(dungeonChests[i])).Append('\n');
+            }
+
+            sb.Append("inventoryCount|").Append(Inv(inventory.Count)).Append('\n');
+            for (int i = 0; i < inventory.Count; i++) sb.Append("invItem|").Append(EncodeItem(inventory[i])).Append('\n');
+            for (int i = 0; i < EquipSlots; i++)
+            {
+                sb.Append("equip|").Append(Inv(i)).Append('|').Append(equipped[i] == null ? "NONE" : EncodeItem(equipped[i])).Append('\n');
+            }
+
+            sb.Append("floorLayers|").Append(Inv(floorItems.Count)).Append('\n');
+            for (int layer = 0; layer < floorItems.Count; layer++)
+            {
+                Dictionary<int, List<Item>> map = floorItems[layer];
+                int cells = 0;
+                foreach (KeyValuePair<int, List<Item>> kv in map)
+                {
+                    if (kv.Value != null && kv.Value.Count > 0) cells++;
+                }
+                sb.Append("floorLayer|").Append(Inv(layer)).Append('|').Append(Inv(cells)).Append('\n');
+                foreach (KeyValuePair<int, List<Item>> kv in map)
+                {
+                    if (kv.Value == null) continue;
+                    for (int i = 0; i < kv.Value.Count; i++)
+                    {
+                        sb.Append("floorItem|").Append(Inv(layer)).Append('|').Append(Inv(kv.Key)).Append('|').Append(EncodeItem(kv.Value[i])).Append('\n');
+                    }
+                }
+            }
+
+            sb.Append("enemyCount|").Append(Inv(enemies.Count)).Append('\n');
+            for (int i = 0; i < enemies.Count; i++) sb.Append("enemy|").Append(EncodeEnemy(enemies[i])).Append('\n');
+
+            sb.Append("seen|").Append(EncodeBits(seen)).Append('\n');
+            sb.Append("end\n");
+            File.WriteAllText(SavePath(), sb.ToString(), new UTF8Encoding(false));
+            menuMessage = "GAME SAVED";
+            return true;
+        }
+        catch
+        {
+            menuMessage = "SAVE FAILED";
+            return false;
+        }
+    }
+
+    bool TryParseSave(string[] lines, out SaveData data)
+    {
+        data = new SaveData();
+        SaveData d = data;
+        if (lines.Length == 0 || lines[0].Trim() != "DARKVALE_SAVE|1") return false;
+
+        int mapCountDeclared = -1;
+        int equipCount = 0;
+        bool sawEnd = false;
+
+        for (int li = 1; li < lines.Length; li++)
+        {
+            string line = lines[li];
+            if (line.Length == 0) continue;
+            string[] p = line.Split('|');
+            switch (p[0])
+            {
+                case "seed":
+                    d.Seed = uint.Parse(p[1], CultureInfo.InvariantCulture);
+                    break;
+                case "player":
+                    d.PlayerX = int.Parse(p[1], CultureInfo.InvariantCulture);
+                    d.PlayerY = int.Parse(p[2], CultureInfo.InvariantCulture);
+                    break;
+                case "map":
+                    d.MapWidth = int.Parse(p[1], CultureInfo.InvariantCulture);
+                    d.MapHeight = int.Parse(p[2], CultureInfo.InvariantCulture);
+                    break;
+                case "layer":
+                    d.CurrentLayer = int.Parse(p[1], CultureInfo.InvariantCulture);
+                    break;
+                case "indices":
+                    d.EntryIndex = int.Parse(p[1], CultureInfo.InvariantCulture);
+                    d.HatchIndex = int.Parse(p[2], CultureInfo.InvariantCulture);
+                    d.StairIndex = int.Parse(p[3], CultureInfo.InvariantCulture);
+                    d.IslandEntryIndex = int.Parse(p[4], CultureInfo.InvariantCulture);
+                    break;
+                case "counters":
+                    d.MinotaurShiftCounter = int.Parse(p[1], CultureInfo.InvariantCulture);
+                    d.RegenCounter = int.Parse(p[2], CultureInfo.InvariantCulture);
+                    break;
+                case "camera":
+                    d.CameraFocus = p[1] == "1";
+                    d.CamT = float.Parse(p[2], CultureInfo.InvariantCulture);
+                    d.CamVel = float.Parse(p[3], CultureInfo.InvariantCulture);
+                    break;
+                case "clock":
+                    d.Timer = float.Parse(p[1], CultureInfo.InvariantCulture);
+                    break;
+                case "health":
+                    d.HealthCurrent = int.Parse(p[1], CultureInfo.InvariantCulture);
+                    d.HealthBonus = int.Parse(p[2], CultureInfo.InvariantCulture);
+                    break;
+                case "log":
+                    d.Log.Add(p.Length > 1 ? p[1] : "");
+                    break;
+                case "island":
+                    d.IslandWidth = int.Parse(p[1], CultureInfo.InvariantCulture);
+                    d.IslandHeight = int.Parse(p[2], CultureInfo.InvariantCulture);
+                    d.IslandEntryX = int.Parse(p[3], CultureInfo.InvariantCulture);
+                    d.IslandEntryY = int.Parse(p[4], CultureInfo.InvariantCulture);
+                    d.IslandStartX = int.Parse(p[5], CultureInfo.InvariantCulture);
+                    d.IslandStartY = int.Parse(p[6], CultureInfo.InvariantCulture);
+                    break;
+                case "islandCells":
+                    d.IslandCells = DecodeBits(p[1]);
+                    break;
+                case "islandProps":
+                    d.IslandProps = DecodeDigits(p[1]);
+                    break;
+                case "islandPath":
+                    d.IslandPath = DecodeBits(p[1]);
+                    break;
+                case "dungeonCount":
+                    mapCountDeclared = int.Parse(p[1], CultureInfo.InvariantCulture);
+                    break;
+                case "dmap":
+                    d.Maps.Add(DecodeBits(p[1]));
+                    break;
+                case "dhatch":
+                    d.Hatches.Add(int.Parse(p[1], CultureInfo.InvariantCulture));
+                    break;
+                case "dstairs":
+                    d.Stairs.Add(int.Parse(p[1], CultureInfo.InvariantCulture));
+                    break;
+                case "dchest":
+                    d.Chests.Add(p[1] == "NONE" ? null : DecodeDigits(p[1]));
+                    break;
+                case "invItem":
+                    d.Inventory.Add(DecodeItem(p, 1));
+                    break;
+                case "equip":
+                    {
+                        int slot = int.Parse(p[1], CultureInfo.InvariantCulture);
+                        if (slot >= 0 && slot < EquipSlots) d.Equipped[slot] = p[2] == "NONE" ? null : DecodeItem(p, 2);
+                        equipCount++;
+                        break;
+                    }
+                case "floorLayer":
+                    {
+                        int layer = int.Parse(p[1], CultureInfo.InvariantCulture);
+                        while (d.Floor.Count <= layer) d.Floor.Add(new Dictionary<int, List<Item>>());
+                        break;
+                    }
+                case "floorItem":
+                    {
+                        int layer = int.Parse(p[1], CultureInfo.InvariantCulture);
+                        int cell = int.Parse(p[2], CultureInfo.InvariantCulture);
+                        while (d.Floor.Count <= layer) d.Floor.Add(new Dictionary<int, List<Item>>());
+                        Dictionary<int, List<Item>> map = d.Floor[layer];
+                        List<Item> stack;
+                        if (!map.TryGetValue(cell, out stack))
+                        {
+                            stack = new List<Item>();
+                            map[cell] = stack;
+                        }
+                        stack.Add(DecodeItem(p, 3));
+                        break;
+                    }
+                case "enemy":
+                    d.Enemies.Add(DecodeEnemy(p));
+                    break;
+                case "seen":
+                    d.Seen = DecodeBits(p[1]);
+                    break;
+                case "end":
+                    sawEnd = true;
+                    break;
+            }
+            if (sawEnd) break;
+        }
+
+        if (!sawEnd) return false;
+        if (mapCountDeclared != d.Maps.Count) return false;
+        if (d.Hatches.Count != d.Maps.Count || d.Stairs.Count != d.Maps.Count || d.Chests.Count != d.Maps.Count) return false;
+        if (equipCount != EquipSlots) return false;
+        if (d.CurrentLayer < 1 || d.MapWidth <= 0 || d.MapHeight <= 0) return false;
+        if (d.CurrentLayer > 1 + d.Maps.Count) return false;
+
+        int total = d.MapWidth * d.MapHeight;
+        if (d.IslandCells == null || d.IslandProps == null || d.IslandPath == null) return false;
+        if (d.IslandCells.Length != d.IslandWidth * d.IslandHeight) return false;
+        if (d.IslandProps.Length != d.IslandCells.Length || d.IslandPath.Length != d.IslandCells.Length) return false;
+        if (d.Seen == null || d.Seen.Length != total) return false;
+        if (d.PlayerX < 0 || d.PlayerY < 0 || d.PlayerX >= d.MapWidth || d.PlayerY >= d.MapHeight) return false;
+
+        if (d.CurrentLayer == 1)
+        {
+            if (d.MapWidth != d.IslandWidth || d.MapHeight != d.IslandHeight) return false;
+        }
+        else
+        {
+            int level = d.CurrentLayer - 2;
+            if (level < 0 || level >= d.Maps.Count) return false;
+            bool[] cells = d.Maps[level];
+            if (cells == null || cells.Length != total) return false;
+            if (d.StairIndex < 0 || d.StairIndex >= total) return false;
+            if (d.HatchIndex >= total) return false;
+            byte[] chests = d.Chests[level];
+            if (chests != null && chests.Length != total) return false;
+            for (int i = 0; i < d.Enemies.Count; i++)
+            {
+                Enemy e = d.Enemies[i];
+                if (e.X < 0 || e.Y < 0 || e.X >= d.MapWidth || e.Y >= d.MapHeight) return false;
+            }
+        }
+
+        return true;
+    }
+
+    void ApplySave(SaveData d)
+    {
+        autoExplore = false;
+        resting = false;
+        holdX = 0;
+        holdY = 0;
+        holdTime = 0f;
+        holdRepeat = 0f;
+        lootPanelActive = false;
+        lootPanelCell = -1;
+        lootLines.Clear();
+        lootColors.Clear();
+        inventoryActive = false;
+        inventorySelected = 0;
+        inventoryPane = 0;
+        bodySelected = 0;
+        bannerActive = false;
+        bannerTime = 0f;
+        mapChanged = false;
+
+        seed = d.Seed;
+        currentLayer = d.CurrentLayer;
+        mapWidth = d.MapWidth;
+        mapHeight = d.MapHeight;
+        playerX = d.PlayerX;
+        playerY = d.PlayerY;
+        entryIndex = d.EntryIndex;
+        hatchIndex = d.HatchIndex;
+        stairIndex = d.StairIndex;
+        islandEntryIndex = d.IslandEntryIndex;
+        minotaurShiftCounter = d.MinotaurShiftCounter;
+        regenCounter = d.RegenCounter;
+        cameraFocus = d.CameraFocus;
+        camT = d.CamT;
+        camVel = d.CamVel;
+        timer = d.Timer;
+
+        island = new Island();
+        island.Restore(d.IslandWidth, d.IslandHeight, d.IslandCells, d.IslandProps, d.IslandPath, d.IslandEntryX, d.IslandEntryY, d.IslandStartX, d.IslandStartY);
+
+        dungeonMaps.Clear();
+        dungeonHatches.Clear();
+        dungeonStairs.Clear();
+        dungeonChests.Clear();
+        for (int i = 0; i < d.Maps.Count; i++) dungeonMaps.Add(d.Maps[i]);
+        for (int i = 0; i < d.Hatches.Count; i++) dungeonHatches.Add(d.Hatches[i]);
+        for (int i = 0; i < d.Stairs.Count; i++) dungeonStairs.Add(d.Stairs[i]);
+        for (int i = 0; i < d.Chests.Count; i++) dungeonChests.Add(d.Chests[i]);
+
+        floorItems.Clear();
+        for (int i = 0; i < d.Floor.Count; i++) floorItems.Add(d.Floor[i]);
+
+        inventory.Clear();
+        for (int i = 0; i < d.Inventory.Count; i++) inventory.Add(d.Inventory[i]);
+        System.Array.Clear(equipped, 0, EquipSlots);
+        for (int i = 0; i < EquipSlots; i++) equipped[i] = d.Equipped[i];
+
+        log.Clear();
+        for (int i = 0; i < d.Log.Count; i++) log.Add(d.Log[i]);
+        if (log.Count > 8) log.RemoveRange(0, log.Count - 8);
+        logDirty = true;
+
+        lootTable.Clear();
+        BuildLootTable();
+
+        if (currentLayer == 1)
+        {
+            mapCells = island.Cells;
+            mapProps = island.Props;
+            mapPath = island.Path;
+            mapChests = null;
+        }
+        else
+        {
+            int level = currentLayer - 2;
+            mapCells = dungeonMaps[level];
+            mapProps = null;
+            mapPath = null;
+            mapChests = dungeonChests[level];
+        }
+
+        SetupLayer(true);
+
+        enemies.Clear();
+        for (int i = 0; i < d.Enemies.Count; i++) enemies.Add(d.Enemies[i]);
+
+        System.Array.Copy(d.Seen, seen, seen.Length);
+        logDirty = true;
+
+        SyncArmourHealth();
+        if (health != null) health.Restore(d.HealthBonus, d.HealthCurrent);
+
+        lastPlayerX = -1;
+        lastPlayerY = -1;
+        Clear();
+        System.Array.Clear(drawnState, 0, drawnState.Length);
+        UpdateVisibility();
+        phase = Phase.Game;
+        gameActive = true;
+        RenderGame();
+    }
+
+    bool LoadGame()
+    {
+        string path = SavePath();
+        if (!File.Exists(path))
+        {
+            menuMessage = "NO SAVE FOUND";
+            return false;
+        }
+
+        try
+        {
+            string[] lines = File.ReadAllLines(path, Encoding.UTF8);
+            SaveData d;
+            if (!TryParseSave(lines, out d))
+            {
+                menuMessage = "SAVE FILE INVALID";
+                return false;
+            }
+            ApplySave(d);
+            menuMessage = "";
+            return true;
+        }
+        catch
+        {
+            menuMessage = "SAVE FILE INVALID";
+            return false;
+        }
     }
 
     void Build()
@@ -445,6 +1108,14 @@ public class World : MonoBehaviour
         raw.CopyFrom(background);
         for (int i = 0; i < zbuf.Length; i++) zbuf[i] = int.MinValue;
         ResetFireArrays();
+    }
+
+    void ClearScene()
+    {
+        raw.CopyFrom(background);
+        for (int i = 0; i < zbuf.Length; i++) zbuf[i] = int.MinValue;
+        System.Array.Clear(marked, 0, marked.Length);
+        System.Array.Clear(fuel, 0, fuel.Length);
     }
 
     void ResetFireArrays()
@@ -493,6 +1164,11 @@ public class World : MonoBehaviour
         {
             bool selected = i == menuIndex;
             DrawText(MenuItems[i], CenterX(MenuItems[i]), top + step * i, selected ? logoColor : menuColor, selected);
+        }
+        if (!string.IsNullOrEmpty(menuMessage))
+        {
+            int msgY = Mathf.Min(top + step * MenuItems.Length + 1, rows - GlyphHeight - 1);
+            DrawText(menuMessage, CenterX(menuMessage), msgY, menuColor, false);
         }
     }
 
@@ -769,17 +1445,32 @@ public class World : MonoBehaviour
     void StartGame()
     {
         phase = Phase.Game;
+        gameActive = true;
+        menuMessage = "";
         cameraFocus = false;
         camT = 0f;
         camVel = 0f;
         regenCounter = 0;
         resting = false;
         log.Clear();
-        if (health != null) health.Heal(health.Max);
         island = new Island();
         dungeonMaps.Clear();
         dungeonHatches.Clear();
         dungeonStairs.Clear();
+        dungeonChests.Clear();
+        floorItems.Clear();
+        inventory.Clear();
+        System.Array.Clear(equipped, 0, EquipSlots);
+        SyncArmourHealth();
+        if (health != null) health.Heal(health.Max);
+        lootTable.Clear();
+        BuildLootTable();
+        lootPanelActive = false;
+        lootPanelCell = -1;
+        inventoryActive = false;
+        inventorySelected = 0;
+        inventoryPane = 0;
+        bodySelected = 0;
         EnterLayer(1);
     }
 
@@ -788,7 +1479,12 @@ public class World : MonoBehaviour
         autoExplore = false;
         resting = false;
         currentLayer = layer;
-        AddLog(layer == 1 ? "You are outside." : "You enter level " + (layer - 1) + ".");
+        int dungeonLevel = layer - 1;
+        if (layer == 1) AddLog("You are outside.");
+        else if (dungeonLevel == MinotaurLevel) AddLog("You enter the Minotaur's labyrinth.");
+        else AddLog("You enter level " + dungeonLevel + ".");
+        mapChanged = false;
+        minotaurShiftCounter = 0;
         if (layer == 1)
         {
             if (island.Cells == null) island.Generate(dungeon.Width, dungeon.Height);
@@ -797,6 +1493,7 @@ public class World : MonoBehaviour
             mapCells = island.Cells;
             mapProps = island.Props;
             mapPath = island.Path;
+            mapChests = null;
             entryIndex = island.EntryY * mapWidth + island.EntryX;
             islandEntryIndex = entryIndex;
             hatchIndex = -1;
@@ -810,22 +1507,55 @@ public class World : MonoBehaviour
             int level = layer - 2;
             while (dungeonMaps.Count <= level)
             {
-                dungeon.Generate();
-                RectInt first = dungeon.Rooms[0];
-                RectInt last = dungeon.Rooms[Mathf.Max(0, dungeon.RoomCount - 1)];
+                int genLevel = dungeonMaps.Count + 1;
+                int dw = dungeon.Width;
+                int dh = dungeon.Height;
+                int stair;
+                int hatch;
+                byte[] chests;
+                if (genLevel == MinotaurLevel)
+                {
+                    dungeon.GenerateMaze();
+                    stair = dungeon.EntryY * dw + dungeon.EntryX;
+                    hatch = -1;
+                    chests = null;
+                }
+                else if (genLevel >= CaveFirstLevel && genLevel <= CaveLastLevel)
+                {
+                    dungeon.GenerateCave();
+                    stair = dungeon.EntryY * dw + dungeon.EntryX;
+                    hatch = dungeon.ExitY * dw + dungeon.ExitX;
+                    chests = BuildCaveChests(dungeon.Cells, dw, dh, stair, hatch);
+                }
+                else
+                {
+                    dungeon.Generate();
+                    RectInt first = dungeon.Rooms[0];
+                    RectInt last = dungeon.Rooms[Mathf.Max(0, dungeon.RoomCount - 1)];
+                    stair = (first.y + first.height / 2) * dw + first.x + first.width / 2;
+                    hatch = (last.y + last.height / 2) * dw + last.x + last.width / 2;
+                    chests = BuildChests(dungeon.Cells, dungeon.Rooms, dungeon.RoomCount, dw, dh, stair, hatch);
+                }
                 dungeonMaps.Add(dungeon.Cells);
-                dungeonStairs.Add((first.y + first.height / 2) * dungeon.Width + first.x + first.width / 2);
-                dungeonHatches.Add((last.y + last.height / 2) * dungeon.Width + last.x + last.width / 2);
+                dungeonStairs.Add(stair);
+                dungeonHatches.Add(hatch);
+                dungeonChests.Add(chests);
             }
             mapWidth = dungeon.Width;
             mapHeight = dungeon.Height;
             mapCells = dungeonMaps[level];
             mapProps = null;
             mapPath = null;
+            mapChests = dungeonChests[level];
             entryIndex = -1;
             hatchIndex = dungeonHatches[level];
             stairIndex = dungeonStairs[level];
             int spawn = spawnIndex >= 0 ? spawnIndex : stairIndex;
+            if (dungeonLevel == MinotaurLevel && spawnIndex < 0)
+            {
+                int adj = AdjacentFloor(stairIndex);
+                if (adj >= 0) spawn = adj;
+            }
             playerX = spawn % mapWidth;
             playerY = spawn / mapWidth;
         }
@@ -833,7 +1563,24 @@ public class World : MonoBehaviour
         SetupLayer();
     }
 
-    void SetupLayer()
+    int AdjacentFloor(int cell)
+    {
+        int x = cell % mapWidth;
+        int y = cell / mapWidth;
+        for (int d = 0; d < 8; d++)
+        {
+            int nx = x + DirX[d];
+            int ny = y + DirY[d];
+            if (nx < 0 || ny < 0 || nx >= mapWidth || ny >= mapHeight) continue;
+            int n = ny * mapWidth + nx;
+            if (!mapCells[n]) continue;
+            if (ChestAt(n) != 0) continue;
+            return n;
+        }
+        return -1;
+    }
+
+    void SetupLayer(bool loading = false)
     {
         int total = mapWidth * mapHeight;
         visible = new bool[total];
@@ -852,6 +1599,8 @@ public class World : MonoBehaviour
         enemyPrev = new int[total];
         enemyQueue = new int[total];
         enemyDist = new int[total];
+        shiftSeen = new int[total];
+        shiftQueue = new int[total];
         enemies.Clear();
 
         for (int y = 0; y < mapHeight; y++)
@@ -863,6 +1612,7 @@ public class World : MonoBehaviour
         }
 
         RebuildProjection();
+        if (loading) return;
         SpawnEnemies();
 
         Clear();
@@ -949,11 +1699,16 @@ public class World : MonoBehaviour
     void DrawLayerBanner(bool apply = true)
     {
         ResetFireArrays();
-        string text = currentLayer == 1 ? "1 OUTSIDE" : currentLayer + " DUNGEON " + (currentLayer - 1);
-        int y = Mathf.Max(2, rows / 12);
-        DrawText(text, CenterX(text), y, logoColor, true);
+        DrawBannerText();
         Simulate();
         Render(apply);
+    }
+
+    void DrawBannerText()
+    {
+        string text = currentLayer == 1 ? "1 OUTSIDE" : (currentLayer == MinotaurLayer ? "20 MINOTAUR" : currentLayer + " DUNGEON " + (currentLayer - 1));
+        int y = Mathf.Max(2, rows / 12);
+        DrawText(text, CenterX(text), y, logoColor, true);
     }
 
     void RedrawGame(bool apply = true)
@@ -969,6 +1724,25 @@ public class World : MonoBehaviour
     void UpdateGame()
     {
         Keyboard kb = Keyboard.current;
+
+        if (lootPanelActive)
+        {
+            if (kb.anyKey.wasPressedThisFrame)
+            {
+                lootPanelActive = false;
+                lootPanelCell = -1;
+                RedrawGame();
+                if (bannerActive) DrawLayerBanner();
+            }
+            return;
+        }
+
+        if (inventoryActive)
+        {
+            UpdateInventory();
+            return;
+        }
+
         if (kb.zKey.wasPressedThisFrame)
         {
             cameraFocus = !cameraFocus;
@@ -993,9 +1767,30 @@ public class World : MonoBehaviour
 
         if (shift && kb.commaKey.wasPressedThisFrame && currentLayer >= 2 && playerY * mapWidth + playerX == stairIndex)
         {
+            if (currentLayer == MinotaurLayer)
+            {
+                EndGame("YOU ESCAPED");
+                return;
+            }
             int prev = currentLayer - 1;
             int spawn = prev == 1 ? islandEntryIndex : dungeonHatches[prev - 2];
             EnterLayer(prev, spawn);
+            return;
+        }
+
+        if (kb.eKey.wasPressedThisFrame)
+        {
+            if (!TryOpenChest())
+            {
+                UpdateVisibility();
+                RenderGame();
+            }
+            return;
+        }
+
+        if (kb.qKey.wasPressedThisFrame)
+        {
+            ShowInventory();
             return;
         }
 
@@ -1115,19 +1910,28 @@ public class World : MonoBehaviour
                 if (target >= 0)
                 {
                     PlayerAttack(enemies[target]);
+                    if (phase != Phase.Game) return;
                     acted = true;
                 }
                 else if (mapCells[ny * mapWidth + nx])
                 {
-                    playerX = nx;
-                    playerY = ny;
-                    if (entryIndex >= 0 && ny * mapWidth + nx == entryIndex)
+                    if (ChestAt(ny * mapWidth + nx) != 0)
                     {
-                        EnterLayer(currentLayer + 1);
-                        return;
+                        if (log.Count == 0 || log[log.Count - 1] != "The chest is in the way.") AddLog("The chest is in the way.");
                     }
-                    moved = true;
-                    acted = true;
+                    else
+                    {
+                        playerX = nx;
+                        playerY = ny;
+                        PickupFloorItemsAt(ny * mapWidth + nx);
+                        if (entryIndex >= 0 && ny * mapWidth + nx == entryIndex)
+                        {
+                            EnterLayer(currentLayer + 1);
+                            return;
+                        }
+                        moved = true;
+                        acted = true;
+                    }
                 }
             }
         }
@@ -1141,7 +1945,7 @@ public class World : MonoBehaviour
             {
                 autoTimer = 0f;
                 int next = AutoStep();
-                if (next < 0 || EnemyAt(next) >= 0)
+                if (next < 0 || EnemyAt(next) >= 0 || ChestAt(next) != 0)
                 {
                     autoExplore = false;
                 }
@@ -1149,6 +1953,7 @@ public class World : MonoBehaviour
                 {
                     playerX = next % mapWidth;
                     playerY = next / mapWidth;
+                    PickupFloorItemsAt(next);
                     moved = true;
                     acted = true;
                 }
@@ -1179,6 +1984,15 @@ public class World : MonoBehaviour
             if (autoExplore && FoundSpecial()) autoExplore = false;
             EnemyTurn();
             if (phase != Phase.Game) return;
+            if (currentLayer == MinotaurLayer)
+            {
+                minotaurShiftCounter++;
+                if (minotaurShiftCounter >= WallShiftTurns)
+                {
+                    minotaurShiftCounter = 0;
+                    ShiftMinotaurWalls();
+                }
+            }
             Regenerate();
             if (resting)
             {
@@ -1196,19 +2010,32 @@ public class World : MonoBehaviour
             if (autoExplore && EnemyNear()) autoExplore = false;
         }
 
-        bool full = cameraChanged || (moved && camT > 0f);
+        bool full = cameraChanged || (moved && camT > 0f) || mapChanged;
         if (full)
         {
             if (moved && camT > 0f) RebuildProjection();
-            Clear();
+            if (bannerActive) ClearScene();
+            else Clear();
             System.Array.Clear(drawnState, 0, drawnState.Length);
             lastPlayerX = -1;
             lastPlayerY = -1;
+            mapChanged = false;
             UpdateVisibility();
             if (RenderGame(false))
             {
-                if (bannerActive) DrawLayerBanner();
-                else pendingUpload = true;
+                if (bannerActive)
+                {
+                    DrawBannerText();
+                    timer += Time.deltaTime * fireSpeed;
+                    if (timer >= 1f)
+                    {
+                        timer -= 1f;
+                        Simulate();
+                    }
+                    System.Array.Clear(prevHeat, 0, prevHeat.Length);
+                    Render(false);
+                }
+                pendingUpload = true;
             }
             return;
         }
@@ -1274,6 +2101,7 @@ public class World : MonoBehaviour
         if (autoPrev[to] != -2) return;
         if (!mapCells[to]) return;
         if (to == entryIndex || to == hatchIndex || to == stairIndex) return;
+        if (ChestAt(to) != 0) return;
         autoPrev[to] = from;
         autoQueue[tail++] = to;
     }
@@ -1514,6 +2342,26 @@ public class World : MonoBehaviour
             x1 = px + spanX + 2;
             y1 = py + spanY + 2;
         }
+        else if (ChestAt(i) != 0)
+        {
+            int scale = Mathf.Max(1, size * 2 / 3);
+            int gw = GlyphWidth * scale;
+            int gh = GlyphHeight * scale;
+            x0 = px - gw / 2 - 1;
+            y0 = py - gh / 2 - 1;
+            x1 = px + gw / 2 + 1;
+            y1 = py + gh / 2 + 1;
+        }
+        else if (TopFloorItem(i) != null)
+        {
+            int scale = Mathf.Max(1, size * 2 / 3);
+            int gw = GlyphWidth * scale;
+            int gh = GlyphHeight * scale;
+            x0 = px - gw / 2 - 1;
+            y0 = py - gh / 2 - 1;
+            x1 = px + gw / 2 + 1;
+            y1 = py + gh / 2 + 1;
+        }
         else if (mapCells[i])
         {
             int half = size / 2 + 2;
@@ -1582,8 +2430,14 @@ public class World : MonoBehaviour
         int spanX = cellSpanX[i];
         int spanY = cellSpanY[i];
         byte prop = PropAt(i);
+        Item floorItem = TopFloorItem(i);
 
-        if (i == entryIndex)
+        if (floorItem != null)
+        {
+            ClearCellPx(i);
+            DrawGlyph(floorItem.Glyph, px, py, Mathf.Max(1, size * 2 / 3), lit ? floorItem.Color : fogColor);
+        }
+        else if (i == entryIndex)
         {
             ClearCellPx(i);
             DrawEntrance(px, py, size, lit);
@@ -1619,6 +2473,13 @@ public class World : MonoBehaviour
         else if (prop == Island.PropPillar)
         {
             DrawPillar(px, py, size, spanX, spanY, lit);
+        }
+        else if (ChestAt(i) != 0)
+        {
+            ClearCellPx(i);
+            bool opened = ChestAt(i) == 2;
+            Color32 c = lit ? (opened ? fogColor : chestColor) : fogColor;
+            DrawGlyph('+', px, py, Mathf.Max(1, size * 2 / 3), c);
         }
         else if (mapCells[i])
         {
@@ -1826,24 +2687,41 @@ public class World : MonoBehaviour
         return false;
     }
 
-    static readonly EnemyKind[] Tier1 = { EnemyKind.Rat, EnemyKind.Rat, EnemyKind.Kobold, EnemyKind.Bat, EnemyKind.Goblin };
-    static readonly EnemyKind[] Tier2 = { EnemyKind.Kobold, EnemyKind.Goblin, EnemyKind.Goblin, EnemyKind.Skeleton, EnemyKind.Gnoll };
-    static readonly EnemyKind[] Tier3 = { EnemyKind.Goblin, EnemyKind.Gnoll, EnemyKind.Skeleton, EnemyKind.Imp, EnemyKind.Orc };
-    static readonly EnemyKind[] Tier4 = { EnemyKind.Gnoll, EnemyKind.Imp, EnemyKind.Orc, EnemyKind.Orc, EnemyKind.Zombie, EnemyKind.Ogre };
+    static readonly EnemyKind[] Tier1 = { EnemyKind.Rat, EnemyKind.Rat, EnemyKind.Kobold, EnemyKind.Kobold, EnemyKind.Bat, EnemyKind.Goblin };
+    static readonly EnemyKind[] Tier2 = { EnemyKind.Kobold, EnemyKind.Goblin, EnemyKind.Goblin, EnemyKind.Bat, EnemyKind.Gnoll, EnemyKind.Skeleton };
+    static readonly EnemyKind[] Tier3 = { EnemyKind.Goblin, EnemyKind.Gnoll, EnemyKind.Gnoll, EnemyKind.Skeleton, EnemyKind.Zombie, EnemyKind.Imp };
+    static readonly EnemyKind[] Tier4 = { EnemyKind.Gnoll, EnemyKind.Skeleton, EnemyKind.Skeleton, EnemyKind.Zombie, EnemyKind.Imp, EnemyKind.Orc };
+    static readonly EnemyKind[] Tier5 = { EnemyKind.Skeleton, EnemyKind.Zombie, EnemyKind.Imp, EnemyKind.Orc, EnemyKind.Orc, EnemyKind.Ogre };
+    static readonly EnemyKind[] Tier6 = { EnemyKind.Zombie, EnemyKind.Imp, EnemyKind.Imp, EnemyKind.Orc, EnemyKind.Orc, EnemyKind.Ogre, EnemyKind.Ogre };
 
     EnemyKind PickEnemyKind(int depth)
     {
-        if (depth <= 1) return Tier1[Rand(Tier1.Length)];
-        if (depth == 2) return Tier2[Rand(Tier2.Length)];
-        if (depth == 3) return Tier3[Rand(Tier3.Length)];
-        return Tier4[Rand(Tier4.Length)];
+        if (depth <= 2) return Tier1[Rand(Tier1.Length)];
+        if (depth <= 5) return Tier2[Rand(Tier2.Length)];
+        if (depth <= 8) return Tier3[Rand(Tier3.Length)];
+        if (depth <= 12) return Tier4[Rand(Tier4.Length)];
+        if (depth <= 16) return Tier5[Rand(Tier5.Length)];
+        return Tier6[Rand(Tier6.Length)];
     }
 
     void SpawnEnemies()
     {
         enemies.Clear();
         int total = mapWidth * mapHeight;
-        int count = currentLayer == 1 ? 0 : currentLayer;
+        if (currentLayer == MinotaurLayer)
+        {
+            int spawn = FarthestFloorFromPlayer();
+            if (spawn < 0) spawn = playerY * mapWidth + playerX;
+            Enemy boss = Enemy.Create(EnemyKind.Minotaur, spawn % mapWidth, spawn / mapWidth);
+            boss.State = EnemyState.Hunting;
+            boss.HasTarget = false;
+            enemies.Add(boss);
+            return;
+        }
+        int floorCells = 0;
+        for (int i = 0; i < total; i++) if (mapCells[i]) floorCells++;
+        int depth = Mathf.Max(1, currentLayer - 1);
+        int count = currentLayer == 1 ? 0 : Mathf.Clamp(1 + (depth + 1) / 3 + floorCells / 220, 2, 14);
         int placed = 0;
         int guard = 0;
         while (placed < count && guard < total * 8)
@@ -1852,6 +2730,7 @@ public class World : MonoBehaviour
             int i = Rand(total);
             if (!mapCells[i]) continue;
             if (HasProp(i)) continue;
+            if (ChestAt(i) != 0) continue;
             if (i == entryIndex || i == hatchIndex || i == stairIndex) continue;
             if (i == playerY * mapWidth + playerX) continue;
             if (EnemyAt(i) >= 0) continue;
@@ -1865,6 +2744,211 @@ public class World : MonoBehaviour
             enemies.Add(Enemy.Create(kind, i % mapWidth, i / mapWidth));
             placed++;
         }
+    }
+
+    int FarthestFloorFromPlayer()
+    {
+        int total = mapWidth * mapHeight;
+        for (int i = 0; i < total; i++) enemyDist[i] = -1;
+        int start = playerY * mapWidth + playerX;
+        int head = 0;
+        int tail = 0;
+        enemyDist[start] = 0;
+        enemyQueue[tail++] = start;
+        int far = -1;
+        int farD = -1;
+        while (head < tail)
+        {
+            int i = enemyQueue[head++];
+            int d = enemyDist[i];
+            if (i != start && i != stairIndex && d > farD)
+            {
+                farD = d;
+                far = i;
+            }
+            int x = i % mapWidth;
+            int y = i / mapWidth;
+            if (x > 0 && mapCells[i - 1] && enemyDist[i - 1] < 0) { enemyDist[i - 1] = d + 1; enemyQueue[tail++] = i - 1; }
+            if (x < mapWidth - 1 && mapCells[i + 1] && enemyDist[i + 1] < 0) { enemyDist[i + 1] = d + 1; enemyQueue[tail++] = i + 1; }
+            if (y > 0 && mapCells[i - mapWidth] && enemyDist[i - mapWidth] < 0) { enemyDist[i - mapWidth] = d + 1; enemyQueue[tail++] = i - mapWidth; }
+            if (y < mapHeight - 1 && mapCells[i + mapWidth] && enemyDist[i + mapWidth] < 0) { enemyDist[i + mapWidth] = d + 1; enemyQueue[tail++] = i + mapWidth; }
+        }
+        return far;
+    }
+
+    byte[] BuildCaveChests(bool[] cells, int w, int h, int stair, int hatch)
+    {
+        byte[] chests = new byte[w * h];
+        int target = 2 + Rand(2);
+        int placed = 0;
+        int guard = 0;
+        while (placed < target && guard < w * h)
+        {
+            guard++;
+            int x = 1 + Rand(Mathf.Max(1, w - 2));
+            int y = 1 + Rand(Mathf.Max(1, h - 2));
+            int i = y * w + x;
+            if (!cells[i] || i == stair || i == hatch || chests[i] != 0) continue;
+            int neighbors = 0;
+            if (x > 0 && cells[i - 1]) neighbors++;
+            if (x < w - 1 && cells[i + 1]) neighbors++;
+            if (y > 0 && cells[i - w]) neighbors++;
+            if (y < h - 1 && cells[i + w]) neighbors++;
+            if (neighbors < 3) continue;
+            chests[i] = 1;
+            placed++;
+        }
+        return chests;
+    }
+
+    void ShiftMinotaurWalls()
+    {
+        int w = mapWidth;
+        int h = mapHeight;
+        bool changed = false;
+        int opens = 3 + Rand(2);
+        int closes = 2 + Rand(2);
+        int playerIndex = playerY * w + playerX;
+
+        for (int k = 0; k < opens; k++)
+        {
+            for (int tries = 0; tries < 100; tries++)
+            {
+                int x;
+                int y;
+                if (Rand(10) < 7)
+                {
+                    x = playerX + Rand(19) - 9;
+                    y = playerY + Rand(19) - 9;
+                }
+                else
+                {
+                    x = 1 + Rand(w - 2);
+                    y = 1 + Rand(h - 2);
+                }
+                if (x < 1 || y < 1 || x >= w - 1 || y >= h - 1) continue;
+                int i = y * w + x;
+                if (mapCells[i]) continue;
+                if (!HasOrthoFloor(x, y)) continue;
+                mapCells[i] = true;
+                changed = true;
+                break;
+            }
+        }
+
+        for (int k = 0; k < closes; k++)
+        {
+            for (int tries = 0; tries < 100; tries++)
+            {
+                int x;
+                int y;
+                if (Rand(10) < 7)
+                {
+                    x = playerX + Rand(19) - 9;
+                    y = playerY + Rand(19) - 9;
+                }
+                else
+                {
+                    x = 1 + Rand(w - 2);
+                    y = 1 + Rand(h - 2);
+                }
+                if (x < 1 || y < 1 || x >= w - 1 || y >= h - 1) continue;
+                int i = y * w + x;
+                if (!mapCells[i]) continue;
+                if (i == playerIndex || i == stairIndex || i == entryIndex || i == hatchIndex) continue;
+                if (ChestAt(i) != 0) continue;
+                if (EnemyAt(i) >= 0) continue;
+                if (x == playerX && Mathf.Abs(y - playerY) == 1) continue;
+                if (y == playerY && Mathf.Abs(x - playerX) == 1) continue;
+                mapCells[i] = false;
+                if (!AllFloorConnected(playerIndex))
+                {
+                    mapCells[i] = true;
+                    continue;
+                }
+                changed = true;
+                break;
+            }
+        }
+
+        if (!changed) return;
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                int i = y * w + x;
+                walls[i] = IsWall(x, y);
+            }
+        }
+        mapChanged = true;
+        AddLog("The walls shift.");
+    }
+
+    bool HasOrthoFloor(int x, int y)
+    {
+        if (x > 0 && mapCells[y * mapWidth + x - 1]) return true;
+        if (x < mapWidth - 1 && mapCells[y * mapWidth + x + 1]) return true;
+        if (y > 0 && mapCells[(y - 1) * mapWidth + x]) return true;
+        if (y < mapHeight - 1 && mapCells[(y + 1) * mapWidth + x]) return true;
+        return false;
+    }
+
+    bool AllFloorConnected(int start)
+    {
+        int total = mapWidth * mapHeight;
+        System.Array.Clear(shiftSeen, 0, total);
+        int expected = 0;
+        for (int i = 0; i < total; i++) if (mapCells[i]) expected++;
+        if (!mapCells[start]) return false;
+
+        int head = 0;
+        int tail = 0;
+        shiftSeen[start] = 1;
+        shiftQueue[tail++] = start;
+        int reached = 0;
+        while (head < tail)
+        {
+            int i = shiftQueue[head++];
+            reached++;
+            int x = i % mapWidth;
+            int y = i / mapWidth;
+            if (x > 0 && mapCells[i - 1] && shiftSeen[i - 1] == 0) { shiftSeen[i - 1] = 1; shiftQueue[tail++] = i - 1; }
+            if (x < mapWidth - 1 && mapCells[i + 1] && shiftSeen[i + 1] == 0) { shiftSeen[i + 1] = 1; shiftQueue[tail++] = i + 1; }
+            if (y > 0 && mapCells[i - mapWidth] && shiftSeen[i - mapWidth] == 0) { shiftSeen[i - mapWidth] = 1; shiftQueue[tail++] = i - mapWidth; }
+            if (y < mapHeight - 1 && mapCells[i + mapWidth] && shiftSeen[i + mapWidth] == 0) { shiftSeen[i + mapWidth] = 1; shiftQueue[tail++] = i + mapWidth; }
+        }
+        return reached == expected;
+    }
+
+    byte[] BuildChests(bool[] cells, RectInt[] rooms, int roomCount, int w, int h, int stair, int hatch)
+    {
+        byte[] chests = new byte[w * h];
+        if (roomCount <= 0) return chests;
+
+        int target = Mathf.Clamp(roomCount / 3, 1, 4);
+        int placed = 0;
+        int guard = 0;
+        while (placed < target && guard < roomCount * 16)
+        {
+            guard++;
+            RectInt r = rooms[Rand(roomCount)];
+            int x = r.x + 1 + Rand(Mathf.Max(1, r.width - 2));
+            int y = r.y + 1 + Rand(Mathf.Max(1, r.height - 2));
+            if (x < 0 || y < 0 || x >= w || y >= h) continue;
+            int idx = y * w + x;
+            if (!cells[idx]) continue;
+            if (idx == stair || idx == hatch) continue;
+            if (x == r.x + r.width / 2 && y == r.y + r.height / 2) continue;
+            if (chests[idx] != 0) continue;
+            chests[idx] = 1;
+            placed++;
+        }
+        return chests;
+    }
+
+    byte ChestAt(int i)
+    {
+        return mapChests != null ? mapChests[i] : (byte)0;
     }
 
     int EnemyAt(int cell)
@@ -1895,7 +2979,7 @@ public class World : MonoBehaviour
             }
 
             bool adjacent = CanAttack(e);
-            bool sees = CanSeePlayer(e) || HearsPlayer(e);
+            bool sees = CanSeePlayer(e) || HearsPlayer(e) || e.Kind == EnemyKind.Minotaur;
 
             if (e.State == EnemyState.Asleep && (sees || adjacent))
             {
@@ -2071,6 +3155,98 @@ public class World : MonoBehaviour
     {
         e.X = cell % mapWidth;
         e.Y = cell / mapWidth;
+        EnemyTryEquip(e, cell);
+    }
+
+    Dictionary<int, List<Item>> FloorMap()
+    {
+        while (floorItems.Count <= currentLayer)
+        {
+            floorItems.Add(new Dictionary<int, List<Item>>());
+        }
+        return floorItems[currentLayer];
+    }
+
+    List<Item> FloorStack(int cell)
+    {
+        if (currentLayer < 0 || currentLayer >= floorItems.Count) return null;
+        List<Item> stack;
+        if (floorItems[currentLayer].TryGetValue(cell, out stack) && stack.Count > 0) return stack;
+        return null;
+    }
+
+    Item TopFloorItem(int cell)
+    {
+        List<Item> stack = FloorStack(cell);
+        return stack != null ? stack[stack.Count - 1] : null;
+    }
+
+    void AddFloorItem(Item it, int cell)
+    {
+        if (it == null) return;
+        Dictionary<int, List<Item>> map = FloorMap();
+        List<Item> stack;
+        if (!map.TryGetValue(cell, out stack))
+        {
+            stack = new List<Item>();
+            map[cell] = stack;
+        }
+        stack.Add(it);
+    }
+
+    void PickupFloorItemsAt(int cell)
+    {
+        Dictionary<int, List<Item>> map = FloorMap();
+        List<Item> stack;
+        if (!map.TryGetValue(cell, out stack) || stack.Count == 0) return;
+
+        bool full = false;
+        while (stack.Count > 0)
+        {
+            if (inventory.Count >= InventorySlots)
+            {
+                full = true;
+                break;
+            }
+            Item it = stack[stack.Count - 1];
+            stack.RemoveAt(stack.Count - 1);
+            inventory.Add(it);
+            AddLog("You pick up the " + it.Name + ".");
+        }
+
+        if (stack.Count == 0) map.Remove(cell);
+        if (full && (log.Count == 0 || log[log.Count - 1] != "Your pack is full.")) AddLog("Your pack is full.");
+    }
+
+    void EnemyTryEquip(Enemy e, int cell)
+    {
+        Dictionary<int, List<Item>> map = FloorMap();
+        List<Item> stack;
+        if (!map.TryGetValue(cell, out stack) || stack.Count == 0) return;
+
+        for (int i = stack.Count - 1; i >= 0; i--)
+        {
+            Item it = stack[i];
+            if (it.Potion || it.Slot < 0) continue;
+            if (Rand(2) != 0) return;
+            stack.RemoveAt(i);
+            if (stack.Count == 0) map.Remove(cell);
+            if (it.Weapon)
+            {
+                e.DamageBonus += it.Damage;
+            }
+            else
+            {
+                int hp = Mathf.Max(1, (it.Armour + 1) / 2);
+                e.MaxHp += hp;
+                e.Hp += hp;
+            }
+            if (visible != null && cell >= 0 && cell < visible.Length && visible[cell])
+            {
+                AddLog("The " + e.Name + " equips the " + it.Name + ".");
+            }
+            return;
+        }
     }
 
     int FleeStep(Enemy e)
@@ -2100,6 +3276,7 @@ public class World : MonoBehaviour
                 int n = ny * mapWidth + nx;
                 if (enemyDist[n] >= 0) continue;
                 if (!mapCells[n]) continue;
+                if (ChestAt(n) != 0) continue;
                 if (DirX[d] != 0 && DirY[d] != 0 && (!mapCells[y * mapWidth + nx] || !mapCells[ny * mapWidth + x])) continue;
 
                 enemyDist[n] = nd;
@@ -2119,6 +3296,7 @@ public class World : MonoBehaviour
 
             int n = ny * mapWidth + nx;
             if (!mapCells[n]) continue;
+            if (ChestAt(n) != 0) continue;
             if (n == playerY * mapWidth + playerX) continue;
             if (EnemyAt(n) >= 0) continue;
             if (DirX[d] != 0 && DirY[d] != 0 && (!mapCells[e.Y * mapWidth + nx] || !mapCells[ny * mapWidth + e.X])) continue;
@@ -2146,6 +3324,7 @@ public class World : MonoBehaviour
 
             int n = ny * mapWidth + nx;
             if (!mapCells[n]) continue;
+            if (ChestAt(n) != 0) continue;
             if (n == playerY * mapWidth + playerX) continue;
             if (EnemyAt(n) >= 0) continue;
             if (DirX[d] != 0 && DirY[d] != 0 && (!mapCells[e.Y * mapWidth + nx] || !mapCells[ny * mapWidth + e.X])) continue;
@@ -2178,7 +3357,7 @@ public class World : MonoBehaviour
     {
         if (!HitRoll(e.Accuracy, PlayerEvasion)) return 0;
 
-        int dmg = DamageRoll(e.DamageSides, e.DamageBonus, PlayerArmour);
+        int dmg = DamageRoll(e.DamageSides, e.DamageBonus, PlayerArmour + EquippedArmour());
         health.TakeDamage(dmg);
         regenCounter = 0;
         if (health.Current <= 0)
@@ -2191,7 +3370,7 @@ public class World : MonoBehaviour
 
     void PlayerAttack(Enemy e)
     {
-        if (!HitRoll(PlayerAccuracy, e.Evasion))
+        if (!HitRoll(PlayerAccuracy + EquippedAccuracyBonus(), e.Evasion))
         {
             AddLog("You miss the " + e.Name + ".");
             Alert(e);
@@ -2199,13 +3378,17 @@ public class World : MonoBehaviour
             return;
         }
 
-        int dmg = DamageRoll(PlayerDamageSides, 0, e.Armour);
+        int dmg = DamageRoll(PlayerDamageSides + EquippedDamageBonus(), 0, e.Armour);
         e.Hp -= dmg;
         if (e.Hp <= 0)
         {
             e.Hp = 0;
             AddLog("You kill the " + e.Name + ".");
             WakePack(e);
+            if (e.Kind == EnemyKind.Minotaur)
+            {
+                EndGame("MINOTAUR SLAIN");
+            }
             return;
         }
 
@@ -2216,9 +3399,10 @@ public class World : MonoBehaviour
 
     bool HitRoll(int accuracy, int evasion)
     {
-        int atk = Rand(accuracy * 2 + 1);
-        int def = Rand(evasion * 2 + 1);
-        return atk > def;
+        int roll = Rand(20) + 1;
+        if (roll == 1) return false;
+        if (roll == 20) return true;
+        return roll + accuracy >= 10 + evasion;
     }
 
     int DamageRoll(int sides, int bonus, int armour)
@@ -2295,6 +3479,7 @@ public class World : MonoBehaviour
                 int n = ny * mapWidth + nx;
                 if (enemyPrev[n] != -2) continue;
                 if (!mapCells[n]) continue;
+                if (ChestAt(n) != 0) continue;
                 if (n != goal && EnemyAt(n) >= 0) continue;
                 if (DirX[d] != 0 && DirY[d] != 0 && (!mapCells[y * mapWidth + nx] || !mapCells[ny * mapWidth + x])) continue;
 
@@ -2348,6 +3533,7 @@ public class World : MonoBehaviour
 
     void PlayerDie()
     {
+        gameActive = false;
         autoExplore = false;
         resting = false;
         holdX = 0;
@@ -2369,11 +3555,38 @@ public class World : MonoBehaviour
         Render();
     }
 
+    void EndGame(string title)
+    {
+        gameActive = false;
+        autoExplore = false;
+        resting = false;
+        holdX = 0;
+        holdY = 0;
+        holdTime = 0f;
+        holdRepeat = 0f;
+        phase = Phase.End;
+        ShowEnd(title);
+    }
+
+    void ShowEnd(string title)
+    {
+        Clear();
+        int y = CenterY();
+        DrawText(title, CenterX(title), y, logoColor, true);
+        DrawText("PRESS ANY KEY", CenterX("PRESS ANY KEY"), y + GlyphHeight + 4, menuColor, false);
+        Simulate();
+        Render();
+    }
+
     void UpdateDead()
     {
         Keyboard kb = Keyboard.current;
         if (!kb.anyKey.wasPressedThisFrame) return;
-        if (health != null) health.Heal(health.Max);
+        if (health != null)
+        {
+            health.SetBonus(0);
+            health.Heal(health.BaseMax);
+        }
         QuitToMenu();
     }
 
@@ -2383,6 +3596,655 @@ public class World : MonoBehaviour
         log.Add(s);
         if (log.Count > 8) log.RemoveAt(0);
         logDirty = true;
+    }
+
+    bool TryOpenChest()
+    {
+        int cell = -1;
+        bool sawOpen = false;
+        int here = playerY * mapWidth + playerX;
+        if (ChestAt(here) == 1)
+        {
+            cell = here;
+        }
+        else
+        {
+            for (int d = 0; d < 8 && cell < 0; d++)
+            {
+                int nx = playerX + DirX[d];
+                int ny = playerY + DirY[d];
+                if (nx < 0 || ny < 0 || nx >= mapWidth || ny >= mapHeight) continue;
+                int idx = ny * mapWidth + nx;
+                if (ChestAt(idx) == 2) sawOpen = true;
+                if (ChestAt(idx) != 1) continue;
+                if (!seen[idx]) continue;
+                cell = idx;
+            }
+        }
+
+        if (cell < 0)
+        {
+            AddLog(sawOpen ? "The chest is empty." : "There is no chest here.");
+            return false;
+        }
+
+        if (inventory.Count >= InventorySlots)
+        {
+            AddLog("Your pack is full.");
+            return false;
+        }
+
+        mapChests[cell] = 2;
+        AddLog("You open the chest.");
+        RollLoot();
+        lootPanelActive = true;
+        lootPanelCell = cell;
+        RedrawWithLoot();
+        return true;
+    }
+
+    void BuildLootTable()
+    {
+        lootTable.Clear();
+        string[] mats = { "LEATHER", "IRON", "STEEL", "RUNED" };
+        Color32[] matColors =
+        {
+            new Color32(150, 105, 60, 255),
+            new Color32(150, 155, 165, 255),
+            new Color32(200, 210, 225, 255),
+            new Color32(170, 120, 220, 255)
+        };
+        int[] matArmour = { 1, 2, 3, 4 };
+        string[] bases = { "HELMET", "COIF", "CUIRASS", "GAMBESON", "PAULDRON L", "PAULDRON R", "BRACER L", "BRACER R", "GREAVE L", "GREAVE R", "BOOT L", "BOOT R" };
+        string[] shortNames = { "HELMET", "COIF", "PLATE", "TUNIC", "PAULD", "PAULD", "BRACER", "BRACER", "GREAVE", "GREAVE", "BOOT", "BOOT" };
+        int[] slots = { SlotHead, SlotNeck, SlotChest, SlotTorso, SlotArmL, SlotArmR, SlotHandL, SlotHandR, SlotLegL, SlotLegR, SlotFootL, SlotFootR };
+        char[] glyphs = { 'H', 'N', 'C', 'T', 'A', 'A', 'G', 'G', 'L', 'L', 'B', 'B' };
+
+        for (int m = 0; m < mats.Length; m++)
+        {
+            for (int b = 0; b < bases.Length; b++)
+            {
+                AddTemplate(mats[m] + " " + bases[b], shortNames[b], glyphs[b], matColors[m], slots[b], matArmour[m], 0, false, false, 0, 0, m);
+            }
+            AddTemplate(mats[m] + " SHIELD", "SHIELD", 'D', matColors[m], SlotShield, matArmour[m] + 1, 0, false, false, 0, 0, m);
+            AddTemplate(mats[m] + " CLOAK", "CLOAK", 'C', matColors[m], SlotCloak, (matArmour[m] + 1) / 2, 0, false, false, 0, 0, m);
+        }
+
+        string[] ringMats = { "COPPER", "SILVER", "GOLD", "RUNED" };
+        Color32[] ringColors =
+        {
+            new Color32(190, 120, 70, 255),
+            new Color32(195, 200, 210, 255),
+            new Color32(240, 205, 90, 255),
+            new Color32(170, 120, 220, 255)
+        };
+        int[] ringArmour = { 1, 2, 2, 3 };
+        for (int m = 0; m < ringMats.Length; m++)
+        {
+            AddTemplate(ringMats[m] + " RING", "RING", 'O', ringColors[m], SlotRing, ringArmour[m], 0, false, false, 0, 0, m);
+        }
+
+        AddTemplate("IRON SWORD", "SWORD", '/', lootWeaponColor, SlotWeapon, 0, 2, true, false, 1, 0, 0);
+        AddTemplate("STEEL SWORD", "SWORD", '/', lootWeaponColor, SlotWeapon, 0, 3, true, false, 1, 0, 2);
+        AddTemplate("IRON AXE", "AXE", '+', lootWeaponColor, SlotWeapon, 0, 3, true, false, 0, 0, 0);
+        AddTemplate("STEEL AXE", "AXE", '+', lootWeaponColor, SlotWeapon, 0, 4, true, false, 0, 0, 2);
+        AddTemplate("HEAL POISON", "HEAL", 'o', lootPotionColor, -1, 0, 0, false, true, 0, 5, 0);
+        AddTemplate("GREATER HEAL", "HEAL", 'o', lootPotionColor, -1, 0, 0, false, true, 0, 12, 1);
+    }
+
+    void AddTemplate(string name, string shortName, char glyph, Color32 color, int slot, int armour, int damage, bool weapon, bool potion, int accuracy = 0, int heal = 0, int tier = 0)
+    {
+        Item it = new Item();
+        it.Name = name;
+        it.Short = shortName;
+        it.Glyph = glyph;
+        it.Color = color;
+        it.Slot = slot;
+        it.Armour = armour;
+        it.Damage = damage;
+        it.Accuracy = accuracy;
+        it.Heal = heal;
+        it.Tier = tier;
+        it.Weapon = weapon;
+        it.Potion = potion;
+        lootTable.Add(it);
+    }
+
+    Item CloneItem(Item t)
+    {
+        Item it = new Item();
+        it.Name = t.Name;
+        it.Short = t.Short;
+        it.Glyph = t.Glyph;
+        it.Color = t.Color;
+        it.Slot = t.Slot;
+        it.Armour = t.Armour;
+        it.Damage = t.Damage;
+        it.Accuracy = t.Accuracy;
+        it.Heal = t.Heal;
+        it.Tier = t.Tier;
+        it.Weapon = t.Weapon;
+        it.Potion = t.Potion;
+        return it;
+    }
+
+    int LootWeight(Item t, int targetTier)
+    {
+        if (t.Tier == targetTier) return 6;
+        if (t.Tier == targetTier - 1) return 2;
+        if (t.Tier == targetTier + 1) return 1;
+        return 0;
+    }
+
+    void RollLoot()
+    {
+        lootLines.Clear();
+        lootColors.Clear();
+        if (lootTable.Count == 0) BuildLootTable();
+
+        int depth = Mathf.Max(1, currentLayer - 1);
+        int targetTier = Mathf.Clamp(depth / 5, 0, 3);
+        int totalWeight = 0;
+        for (int i = 0; i < lootTable.Count; i++) totalWeight += LootWeight(lootTable[i], targetTier);
+
+        Item t = lootTable[0];
+        if (totalWeight > 0)
+        {
+            int roll = Rand(totalWeight);
+            for (int i = 0; i < lootTable.Count; i++)
+            {
+                int w = LootWeight(lootTable[i], targetTier);
+                if (roll < w)
+                {
+                    t = lootTable[i];
+                    break;
+                }
+                roll -= w;
+            }
+        }
+
+        Item it = CloneItem(t);
+        inventory.Add(it);
+        lootLines.Add(it.Glyph + " " + it.Name);
+        lootColors.Add(it.Color);
+    }
+
+    void RedrawWithLoot()
+    {
+        Clear();
+        System.Array.Clear(drawnState, 0, drawnState.Length);
+        lastPlayerX = -1;
+        lastPlayerY = -1;
+        UpdateVisibility();
+        RenderGame(false);
+        DrawLootPanel();
+        pendingUpload = true;
+    }
+
+    void DrawLootPanel()
+    {
+        if (!lootPanelActive || lootPanelCell < 0) return;
+        int scale = Mathf.Max(2, cell / 2);
+        int pad = Mathf.Max(12, scale * 4);
+        int lineH = GlyphHeight * scale + Mathf.Max(2, scale);
+        string title = "LOOT";
+        string hint = "PRESS ANY KEY";
+        int textW = PixelTextWidth(title, scale);
+        int hintW = PixelTextWidth(hint, scale);
+        if (hintW > textW) textW = hintW;
+        for (int i = 0; i < lootLines.Count; i++)
+        {
+            int w = PixelTextWidth(lootLines[i], scale);
+            if (w > textW) textW = w;
+        }
+
+        int panelW = textW + pad * 2;
+        int panelH = pad * 2 + lineH * (lootLines.Count + 2);
+        int viewH = height - HudHeight();
+
+        int ax = cellPx[lootPanelCell];
+        int ay = cellPy[lootPanelCell];
+        int gap = cellSize[lootPanelCell] + 4;
+        int x0 = ax - panelW / 2;
+        int y0 = ay - gap - panelH;
+        if (y0 < 2) y0 = ay + gap;
+        if (x0 < 2) x0 = 2;
+        if (x0 + panelW > width - 2) x0 = width - 2 - panelW;
+        if (y0 + panelH > viewH - 2) y0 = viewH - 2 - panelH;
+        if (y0 < 2) y0 = 2;
+
+        DrawPanelBox(x0, y0, panelW, panelH);
+
+        int ty = y0 + pad;
+        int titleX = x0 + (panelW - PixelTextWidth(title, scale)) / 2;
+        DrawPanelText(title, titleX, ty, scale, panelFrameColor);
+        DrawPanelLine(x0 + pad, ty + lineH - Mathf.Max(1, scale / 2), panelW - pad * 2);
+
+        for (int i = 0; i < lootLines.Count; i++)
+        {
+            int lx = x0 + (panelW - PixelTextWidth(lootLines[i], scale)) / 2;
+            DrawPanelText(lootLines[i], lx, ty + lineH * (i + 1), scale, lootColors[i]);
+        }
+
+        int hintX = x0 + (panelW - hintW) / 2;
+        DrawPanelText(hint, hintX, ty + lineH * (lootLines.Count + 1), scale, menuColor);
+    }
+
+    void ShowInventory()
+    {
+        inventoryActive = true;
+        inventoryPane = 0;
+        if (inventorySelected >= InventorySlots) inventorySelected = 0;
+        if (bodySelected >= EquipSlots) bodySelected = 0;
+        RedrawWithInventory();
+    }
+
+    void RedrawWithInventory()
+    {
+        Clear();
+        System.Array.Clear(drawnState, 0, drawnState.Length);
+        lastPlayerX = -1;
+        lastPlayerY = -1;
+        UpdateVisibility();
+        RenderGame(false);
+        DrawInventoryPanel();
+        pendingUpload = true;
+    }
+
+    void UpdateInventory()
+    {
+        Keyboard kb = Keyboard.current;
+        bool changed = false;
+
+        if (kb.upArrowKey.wasPressedThisFrame || kb.wKey.wasPressedThisFrame || kb.iKey.wasPressedThisFrame)
+        {
+            if (inventoryPane == 0) inventorySelected = (inventorySelected + InventorySlots - 1) % InventorySlots;
+            else bodySelected = (bodySelected + EquipSlots - 1) % EquipSlots;
+            changed = true;
+        }
+        if (kb.downArrowKey.wasPressedThisFrame || kb.sKey.wasPressedThisFrame || kb.kKey.wasPressedThisFrame)
+        {
+            if (inventoryPane == 0) inventorySelected = (inventorySelected + 1) % InventorySlots;
+            else bodySelected = (bodySelected + 1) % EquipSlots;
+            changed = true;
+        }
+        if (kb.rightArrowKey.wasPressedThisFrame || kb.lKey.wasPressedThisFrame)
+        {
+            inventoryPane = 1;
+            changed = true;
+        }
+        if (kb.leftArrowKey.wasPressedThisFrame || kb.jKey.wasPressedThisFrame)
+        {
+            inventoryPane = 0;
+            changed = true;
+        }
+        if (kb.eKey.wasPressedThisFrame)
+        {
+            if (inventoryPane == 0 && inventorySelected < inventory.Count && inventory[inventorySelected].Potion)
+            {
+                UseSelected();
+            }
+            else
+            {
+                EquipSelected();
+            }
+            changed = true;
+        }
+        if (kb.dKey.wasPressedThisFrame)
+        {
+            DropSelected();
+            changed = true;
+        }
+        if (kb.qKey.wasPressedThisFrame || kb.escapeKey.wasPressedThisFrame)
+        {
+            inventoryActive = false;
+            RedrawGame();
+            if (bannerActive) DrawLayerBanner();
+            return;
+        }
+
+        if (changed) RedrawWithInventory();
+    }
+
+    void UseSelected()
+    {
+        if (inventorySelected >= inventory.Count) return;
+        Item it = inventory[inventorySelected];
+        if (it.Heal > 0 && health != null && health.Current >= health.Max)
+        {
+            AddLog("You are already at full health.");
+            return;
+        }
+        if (it.Heal > 0 && health != null) health.Heal(it.Heal);
+        inventory.RemoveAt(inventorySelected);
+        if (inventorySelected >= inventory.Count && inventorySelected > 0) inventorySelected--;
+        AddLog("You drink the " + it.Name + ".");
+        if (it.Heal > 0) AddLog("You feel better.");
+    }
+
+    void EquipSelected()
+    {
+        if (inventoryPane == 0)
+        {
+            if (inventorySelected >= inventory.Count) return;
+            Item it = inventory[inventorySelected];
+            if (it.Slot < 0 || it.Potion)
+            {
+                AddLog("You cannot equip that.");
+                return;
+            }
+            inventory.RemoveAt(inventorySelected);
+            Item prev = equipped[it.Slot];
+            equipped[it.Slot] = it;
+            if (prev != null) inventory.Add(prev);
+            if (inventorySelected >= InventorySlots) inventorySelected = InventorySlots - 1;
+            SyncArmourHealth();
+            AddLog("You equip the " + it.Name + ".");
+        }
+        else
+        {
+            Item it = equipped[bodySelected];
+            if (it == null)
+            {
+                AddLog("Nothing is equipped there.");
+                return;
+            }
+            if (inventory.Count >= InventorySlots)
+            {
+                AddLog("Your pack is full.");
+                return;
+            }
+            equipped[bodySelected] = null;
+            inventory.Add(it);
+            SyncArmourHealth();
+            AddLog("You remove the " + it.Name + ".");
+        }
+    }
+
+    void DropSelected()
+    {
+        if (inventoryPane != 0)
+        {
+            Item worn = equipped[bodySelected];
+            if (worn == null) return;
+            equipped[bodySelected] = null;
+            SyncArmourHealth();
+            AddFloorItem(worn, playerY * mapWidth + playerX);
+            AddLog("You drop the " + worn.Name + ".");
+            return;
+        }
+        if (inventorySelected >= inventory.Count) return;
+        Item it = inventory[inventorySelected];
+        inventory.RemoveAt(inventorySelected);
+        if (inventorySelected >= inventory.Count && inventorySelected > 0) inventorySelected--;
+        AddFloorItem(it, playerY * mapWidth + playerX);
+        AddLog("You drop the " + it.Name + ".");
+    }
+
+    int ArmourTotal()
+    {
+        int a = 0;
+        for (int i = 0; i < EquipSlots; i++) if (equipped[i] != null) a += equipped[i].Armour;
+        return a;
+    }
+
+    int ArmourBonusHp()
+    {
+        return (ArmourTotal() + 3) / 4;
+    }
+
+    int EquippedArmour()
+    {
+        return ArmourTotal() / 16;
+    }
+
+    int EquippedDamageBonus()
+    {
+        int d = 0;
+        for (int i = 0; i < EquipSlots; i++) if (equipped[i] != null && equipped[i].Weapon) d += equipped[i].Damage;
+        return d;
+    }
+
+    int EquippedAccuracyBonus()
+    {
+        int a = 0;
+        for (int i = 0; i < EquipSlots; i++) if (equipped[i] != null && equipped[i].Weapon) a += equipped[i].Accuracy;
+        return a;
+    }
+
+    void SyncArmourHealth()
+    {
+        if (health == null) return;
+        health.SetBonus(ArmourBonusHp());
+    }
+
+    void DrawInventoryPanel()
+    {
+        int viewH = height - HudHeight();
+        int panelX = Mathf.Max(4, width / 24);
+        int panelY = Mathf.Max(4, viewH / 24);
+        int panelW = width - panelX * 2;
+        int panelH = viewH - panelY * 2;
+
+        int pad = Mathf.Max(20, Mathf.Min(panelW, panelH) / 14);
+        int lineT = Mathf.Max(1, cell / 4);
+        int scale = Mathf.Clamp(Mathf.RoundToInt(panelH / 420f), 1, 6);
+
+        int lineH, textH, gap, contentY, div1Y, labelY, top, hintY, infoY, div2Y, bottom;
+        int split, leftW, rightX, rightW, rightH, bodyS, bodyGap;
+        while (true)
+        {
+            lineH = GlyphHeight * scale + Mathf.Max(2, scale);
+            textH = GlyphHeight * scale;
+            gap = Mathf.Max(6, scale * 3);
+            contentY = panelY + pad;
+            div1Y = contentY + textH + gap;
+            labelY = div1Y + lineT + gap;
+            top = labelY + lineH;
+            hintY = panelY + panelH - pad - textH;
+            infoY = hintY - lineH;
+            div2Y = infoY - gap;
+            bottom = div2Y - gap;
+            split = panelX + panelW * 36 / 100;
+            leftW = split - (panelX + pad);
+            rightX = split + pad;
+            rightW = panelX + panelW - pad - rightX;
+            rightH = Mathf.Max(20, bottom - top);
+            BodyMetrics(rightW, rightH, out bodyS, out bodyGap);
+
+            int inner = bodyS - 2 * Mathf.Max(6, bodyS / 10);
+            bool packFits = InventorySlots * lineH <= bottom - top;
+            bool labelsFit = PixelTextWidth("FOOT L", scale) <= inner && GlyphHeight * scale <= inner;
+            if ((packFits && labelsFit) || scale <= 1) break;
+            scale--;
+        }
+
+        DrawPanelBox(panelX, panelY, panelW, panelH);
+
+        int contentX = panelX + pad;
+        int contentW = panelW - pad * 2;
+
+        int titleX = panelX + (panelW - PixelTextWidth("INVENTORY", scale)) / 2;
+        DrawPanelText("INVENTORY", titleX, contentY, scale, panelFrameColor);
+
+        DrawPanelLine(contentX, div1Y, contentW);
+        DrawPanelLine(contentX, div2Y, contentW);
+
+        string hint = "ARROWS MOVE   E USE/EQUIP   D DROP   Q CLOSE";
+        int hintX = panelX + (panelW - PixelTextWidth(hint, scale)) / 2;
+        DrawPanelText(hint, hintX, hintY, scale, menuColor);
+
+        DrawPack(contentX, top, scale, lineH, leftW, Mathf.Max(1, (bottom - top) / lineH));
+        DrawBody(rightX, top, rightW, rightH, scale, bodyS, bodyGap);
+
+        string info = SelectedInfo();
+        DrawPanelText(info, contentX, infoY, scale, logoColor);
+    }
+
+    void BodyMetrics(int w, int h, out int s, out int gap)
+    {
+        int margin = Mathf.Max(10, Mathf.Min(w, h) / 30);
+        int availW = Mathf.Max(12, w - margin * 2);
+        int availH = Mathf.Max(12, h - margin * 2);
+        const float gapRatio = 0.14f;
+        float unitW = 5f + 4f * gapRatio;
+        float unitH = 6f + 5f * gapRatio;
+        s = Mathf.Max(8, Mathf.FloorToInt(Mathf.Min(availW / unitW, availH / unitH)));
+        gap = Mathf.Max(2, Mathf.RoundToInt(s * gapRatio));
+    }
+
+    void DrawPanelLine(int x, int y, int w)
+    {
+        drawAlpha = 1f;
+        drawZ = int.MaxValue;
+        WriteRectPx(x, y, w, Mathf.Max(1, cell / 4), dividerColor);
+    }
+
+    void DrawPack(int x, int y, int scale, int lineH, int colW, int maxRows)
+    {
+        DrawPanelText("PACK " + inventory.Count + "/" + InventorySlots, x, y - lineH, scale, panelFrameColor);
+        int rows = Mathf.Min(InventorySlots, maxRows);
+        int start = 0;
+        if (inventoryPane == 0 && inventorySelected >= rows) start = inventorySelected - rows + 1;
+
+        if (inventoryPane == 0 && inventorySelected >= start && inventorySelected < start + rows)
+        {
+            int selK = inventorySelected - start;
+            int selY = y + selK * lineH;
+            int inset = Mathf.Max(1, scale / 2);
+            drawAlpha = 1f;
+            drawZ = int.MaxValue;
+            WriteRectPx(x - Mathf.Max(3, scale), selY - inset, colW, lineH, selectionColor);
+        }
+
+        for (int k = 0; k < rows; k++)
+        {
+            int i = start + k;
+            if (i >= InventorySlots) break;
+            int ry = y + k * lineH;
+            bool sel = inventoryPane == 0 && i == inventorySelected;
+            string line;
+            Color32 color;
+            if (i < inventory.Count)
+            {
+                Item it = inventory[i];
+                line = (sel ? "> " : "  ") + it.Glyph + " " + it.Name;
+                color = sel ? logoColor : it.Color;
+            }
+            else
+            {
+                line = sel ? "> --" : "  --";
+                color = sel ? logoColor : slotLabelColor;
+            }
+            DrawPanelText(line, x, ry, scale, color);
+        }
+    }
+
+    void DrawBody(int x, int y, int w, int h, int scale, int s, int gap)
+    {
+        int lineH = GlyphHeight * scale + Mathf.Max(2, scale);
+        int labelX = x + (w - PixelTextWidth("BODY", scale)) / 2;
+        DrawPanelText("BODY", labelX, y - lineH, scale, panelFrameColor);
+
+        float step = s + gap;
+        float totalW = 5f * s + 4f * gap;
+        float totalH = 6f * s + 5f * gap;
+        float originX = x + Mathf.Round((w - totalW) * 0.5f);
+        float originY = y + Mathf.Round((h - totalH) * 0.5f);
+        float centerX = originX + totalW * 0.5f;
+
+        for (int i = 0; i < EquipSlots; i++)
+        {
+            int bx = Mathf.RoundToInt(centerX + BodyCol[i] * step - s * 0.5f);
+            int by = Mathf.RoundToInt(originY + BodyRow[i] * step);
+            bool sel = inventoryPane == 1 && i == bodySelected;
+            DrawSlotBox(bx, by, s, s, sel);
+
+            Item it = equipped[i];
+            string name = it != null && !string.IsNullOrEmpty(it.Short) ? it.Short : SlotNames[i];
+            Color32 lc = sel ? logoColor : (it != null ? it.Color : slotLabelColor);
+            int lw = PixelTextWidth(name, scale);
+            int lh = GlyphHeight * scale;
+            DrawPanelText(name, bx + (s - lw) / 2, by + (s - lh) / 2, scale, lc);
+        }
+    }
+
+    void DrawSlotBox(int x0, int y0, int bw, int bh, bool selected)
+    {
+        int t = Mathf.Max(1, cell / 3);
+        Color32 frame = selected ? logoColor : panelFrameColor;
+        drawAlpha = 1f;
+        drawZ = int.MaxValue;
+        WriteRectPx(x0, y0, bw, bh, Color.black);
+        if (selected)
+        {
+            WriteRectPx(x0 + t, y0 + t, bw - t * 2, bh - t * 2, selectionColor);
+        }
+        WriteRectPx(x0, y0, bw, t, frame);
+        WriteRectPx(x0, y0 + bh - t, bw, t, frame);
+        WriteRectPx(x0, y0, t, bh, frame);
+        WriteRectPx(x0 + bw - t, y0, t, bh, frame);
+    }
+
+    string ItemStats(Item it)
+    {
+        if (it.Potion) return "HEAL " + it.Heal;
+        if (it.Weapon) return "DMG +" + it.Damage + (it.Accuracy != 0 ? "  ACC " + (it.Accuracy > 0 ? "+" : "") + it.Accuracy : "");
+        return "ARM +" + it.Armour;
+    }
+
+    string SelectedInfo()
+    {
+        if (inventoryPane == 0)
+        {
+            if (inventorySelected < inventory.Count)
+            {
+                Item it = inventory[inventorySelected];
+                return it.Name + "  " + ItemStats(it);
+            }
+            return "EMPTY SLOT";
+        }
+        Item eq = equipped[bodySelected];
+        if (eq == null) return SlotNames[bodySelected] + ": EMPTY";
+        return SlotNames[bodySelected] + ": " + eq.Name + "  " + ItemStats(eq);
+    }
+
+    int PixelTextWidth(string s, int scale)
+    {
+        return Mathf.Max(1, s.Length * (GlyphWidth + 1) * scale - scale);
+    }
+
+    void DrawPanelBox(int x0, int y0, int w, int h)
+    {
+        drawAlpha = 1f;
+        drawZ = int.MaxValue;
+        int t = Mathf.Max(1, cell / 2);
+        WriteRectPx(x0, y0, w, h, Color.black);
+        WriteRectPx(x0, y0, w, t, panelFrameColor);
+        WriteRectPx(x0, y0 + h - t, w, t, panelFrameColor);
+        WriteRectPx(x0, y0, t, h, panelFrameColor);
+        WriteRectPx(x0 + w - t, y0, t, h, panelFrameColor);
+    }
+
+    void DrawPanelText(string s, int x, int y, int scale, Color32 color)
+    {
+        drawAlpha = 1f;
+        drawZ = int.MaxValue;
+        for (int i = 0; i < s.Length; i++)
+        {
+            int glyph = FindGlyph(s[i]);
+            if (glyph < 0) continue;
+            string glyphRows = Font[glyph];
+            int gx0 = x + i * (GlyphWidth + 1) * scale;
+            for (int gy = 0; gy < GlyphHeight; gy++)
+            {
+                for (int gx = 0; gx < GlyphWidth; gx++)
+                {
+                    if (glyphRows[2 + gy * RowStride + gx] != '#') continue;
+                    WriteRectPx(gx0 + gx * scale, y + gy * scale, scale, scale, color);
+                }
+            }
+        }
     }
 
     void EnemyBounds(int i, out int x0, out int y0, out int x1, out int y1)
@@ -2625,7 +4487,7 @@ public class World : MonoBehaviour
         WriteRectPx(0, top, border, hudH, frame);
         WriteRectPx(width - border, top, border, hudH, frame);
 
-        string text = "HP " + health.Current;
+        string text = "HP " + health.Current + "/" + health.Max + "  ARMOR " + ArmourBonusHp();
         DrawHudText(text, x + 1, headerY + 1, scale, hudShadowColor);
         DrawHudText(text, x, headerY, scale, hudTextColor);
 

@@ -11,7 +11,8 @@ public enum EnemyKind
     Skeleton,
     Zombie,
     Imp,
-    Ogre
+    Ogre,
+    Minotaur
 }
 
 public enum EnemyState
@@ -89,7 +90,7 @@ public class Enemy
                 e.Glyph = 'b';
                 e.MaxHp = e.Hp = 2;
                 e.Accuracy = 3;
-                e.Evasion = 7;
+                e.Evasion = 6;
                 e.DamageSides = 3;
                 e.Sight = 8;
                 e.NoticeRange = 5;
@@ -174,16 +175,31 @@ public class Enemy
             case EnemyKind.Ogre:
                 e.Name = "ogre";
                 e.Glyph = 'O';
-                e.MaxHp = e.Hp = 12;
+                e.MaxHp = e.Hp = 13;
                 e.Accuracy = 8;
                 e.Evasion = 2;
                 e.Armour = 3;
                 e.DamageSides = 10;
-                e.DamageBonus = 2;
+                e.DamageBonus = 1;
                 e.Sight = 7;
                 e.NoticeRange = 4;
                 e.FleeHp = 0;
                 e.Slow = 2;
+                break;
+
+            case EnemyKind.Minotaur:
+                e.Name = "minotaur";
+                e.Glyph = 'M';
+                e.MaxHp = e.Hp = 26;
+                e.Accuracy = 8;
+                e.Evasion = 3;
+                e.Armour = 2;
+                e.DamageSides = 8;
+                e.DamageBonus = 1;
+                e.Sight = 16;
+                e.NoticeRange = 12;
+                e.FleeHp = 0;
+                e.State = EnemyState.Hunting;
                 break;
 
             default:
