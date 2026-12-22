@@ -66,7 +66,7 @@ public class Enemy
         e.HomeY = y;
         e.TargetX = x;
         e.TargetY = y;
-        e.State = EnemyState.Asleep;
+        e.State = Random.value < 0.3f ? EnemyState.Asleep : EnemyState.Wandering;
         e.Cooldown = Random.Range(1, 4);
         e.FleeHp = 1;
         e.Slow = 1;

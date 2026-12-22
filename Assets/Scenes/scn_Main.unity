@@ -185,7 +185,7 @@ MonoBehaviour:
   dotSize: 6
   dotGap: 0
   fireSpeed: 3
-  fireHeat: 200
+  fireHeat: 50
   fireCooling: 12
   fireSpread: 3
   fireWind: 0

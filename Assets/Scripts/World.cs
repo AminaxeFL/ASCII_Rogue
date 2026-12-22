@@ -51,7 +51,7 @@ public class World : MonoBehaviour
     const int GlyphHeight = 7;
     const int Advance = 6;
     const int RowStride = 6;
-    const string Title = "DARK VALE";
+    const string Title = "Dark Vale";
     const string PauseTitle = "PAUSED";
     static readonly string[] MenuItems = { "NEW GAME", "EXIT" };
     static readonly string[] PauseItems = { "CONTINUE", "QUIT" };
@@ -500,18 +500,16 @@ public class World : MonoBehaviour
     void DrawLogo()
     {
         string text = Title;
-        float cap = height * 0.13f;
+        float xh = height * 0.062f;
         float baseline = height * 0.40f;
-        float tracking = 0.15f;
-        int pen = Mathf.Max(2, Mathf.RoundToInt(cap / 20f));
+        int pen = Mathf.Max(2, Mathf.RoundToInt(xh / 9.5f));
 
         float units = 0f;
         for (int i = 0; i < text.Length; i++) units += LogoWidth(text[i]);
-        units += tracking * (text.Length - 1);
+        if (units <= 0f) return;
 
-        float em = width * 0.44f / units;
-        float total = units * em;
-        float left = (width - total) * 0.5f;
+        float em = width * 0.46f / units;
+        float left = (width - units * em) * 0.5f;
 
         drawAlpha = 1f;
         drawZ = int.MaxValue;
@@ -519,146 +517,228 @@ public class World : MonoBehaviour
         float x = left;
         for (int i = 0; i < text.Length; i++)
         {
-            char ch = char.ToUpperInvariant(text[i]);
-            if (ch == ' ')
+            char ch = text[i];
+            float advance = LogoWidth(ch) * em;
+            float[][] glyph = LogoGlyph(ch);
+
+            if (glyph == null)
             {
-                x += (LogoWidth(ch) + tracking) * em;
+                x += advance;
                 continue;
             }
 
-            float phase = i * 1.37f + 0.41f;
-            float jx = (LogoHash(i * 13 + 5) - 0.5f) * pen * 1.1f;
-            float jy = (LogoHash(i * 29 + 11) - 0.5f) * pen * 1.1f;
+            float phase = i * 1.71f + 0.29f;
+            float jy = (LogoHash(i * 29 + 11) - 0.5f) * xh * 0.04f;
+            float js = 0.99f + LogoHash(i * 7 + 3) * 0.02f;
 
-            LogoLetter(ch, x + jx, baseline + jy, em, pen, phase);
-            x += (LogoWidth(ch) + tracking) * em;
+            for (int p = 0; p < glyph.Length; p++)
+                LogoCurve(x, baseline + jy, em * js, pen, phase + p * 0.53f, glyph[p]);
+
+            x += advance;
         }
-
-        float uy = baseline + cap * 0.16f;
-        LogoLine(left - cap * 0.06f, uy - cap * 0.012f, left + total + cap * 0.05f, uy + cap * 0.008f, pen, 7.7f, false);
-        LogoLine(left - cap * 0.02f, uy - cap * 0.010f, left + total - cap * 0.01f, uy + cap * 0.004f, Mathf.Max(1, pen - 2), 9.1f, false);
     }
 
     static float LogoWidth(char c)
     {
         switch (c)
         {
-            case 'D': return 0.88f;
-            case 'A': return 0.98f;
-            case 'R': return 0.94f;
-            case 'K': return 0.94f;
-            case 'V': return 0.98f;
-            case 'L': return 0.82f;
-            case 'E': return 0.86f;
-            default: return 0.42f;
+            case 'd': return 1.06f;
+            case 'a': return 1.00f;
+            case 'r': return 0.76f;
+            case 'k': return 1.12f;
+            case 'l': return 0.94f;
+            case 'e': return 0.87f;
+            case 'D': return 1.00f;
+            case 'V': return 1.10f;
+            default: return 0.36f;
         }
     }
 
-    void LogoLetter(char ch, float x, float y, float em, int pen, float phase)
+    static readonly float[][] GlyphD =
     {
-        float h = em;
+        new float[] { 0.20f, 0.95f, 0.26f, 1.22f, 0.34f, 1.40f, 0.46f, 1.44f, 0.54f, 1.28f, 0.48f, 1.02f, 0.40f, 0.64f, 0.36f, 0.22f, 0.40f, 0.04f, 0.50f, 0.02f, 0.60f, 0.10f },
+        new float[] { 0.38f, 0.64f, 0.24f, 0.66f, 0.14f, 0.48f, 0.12f, 0.24f, 0.20f, 0.06f, 0.34f, 0.02f, 0.46f, 0.14f, 0.48f, 0.40f, 0.44f, 0.64f },
+    };
 
-        switch (ch)
+    static readonly float[][] GlyphA =
+    {
+        new float[] { 0.36f, 0.98f, 0.22f, 1.00f, 0.11f, 0.82f, 0.09f, 0.54f, 0.13f, 0.26f, 0.24f, 0.07f, 0.37f, 0.04f, 0.46f, 0.20f, 0.47f, 0.50f, 0.45f, 0.80f, 0.39f, 0.96f },
+        new float[] { 0.00f, 0.00f, 0.08f, 0.44f, 0.16f, 0.84f, 0.26f, 1.00f },
+        new float[] { 0.47f, 0.94f, 0.49f, 0.62f, 0.49f, 0.28f, 0.52f, 0.06f, 0.64f, 0.02f, 0.76f, 0.10f },
+    };
+
+    static readonly float[][] GlyphR =
+    {
+        new float[] { 0.12f, 1.00f, 0.11f, 0.60f, 0.10f, 0.20f, 0.11f, 0.04f, 0.22f, 0.02f, 0.34f, 0.10f },
+        new float[] { 0.14f, 0.72f, 0.26f, 0.93f, 0.42f, 1.00f, 0.54f, 0.95f, 0.60f, 0.84f },
+    };
+
+    static readonly float[][] GlyphK =
+    {
+        new float[] { 0.20f, 0.95f, 0.26f, 1.22f, 0.34f, 1.40f, 0.46f, 1.44f, 0.54f, 1.28f, 0.48f, 1.02f, 0.40f, 0.64f, 0.36f, 0.22f, 0.40f, 0.04f, 0.50f, 0.02f, 0.60f, 0.10f },
+        new float[] { 0.40f, 0.30f, 0.52f, 0.62f, 0.64f, 0.90f, 0.72f, 1.00f, 0.78f, 0.92f },
+        new float[] { 0.42f, 0.32f, 0.56f, 0.24f, 0.68f, 0.14f, 0.74f, 0.06f, 0.84f, 0.02f, 0.94f, 0.10f },
+    };
+
+    static readonly float[][] GlyphL =
+    {
+        new float[] { 0.20f, 0.95f, 0.26f, 1.22f, 0.34f, 1.40f, 0.46f, 1.44f, 0.54f, 1.28f, 0.48f, 1.02f, 0.40f, 0.64f, 0.36f, 0.22f, 0.40f, 0.04f, 0.50f, 0.02f, 0.60f, 0.10f },
+    };
+
+    static readonly float[][] GlyphE =
+    {
+        new float[] { 0.00f, 0.00f, 0.10f, 0.50f, 0.20f, 0.88f, 0.32f, 1.00f, 0.42f, 0.90f, 0.42f, 0.72f, 0.32f, 0.56f, 0.18f, 0.48f, 0.10f, 0.32f, 0.12f, 0.14f, 0.24f, 0.04f, 0.40f, 0.06f, 0.52f, 0.20f, 0.64f, 0.16f },
+    };
+
+    static readonly float[][] GlyphCapD =
+    {
+        new float[] { 0.10f, 1.58f, 0.08f, 1.00f, 0.08f, 0.40f, 0.10f, 0.06f, 0.22f, 0.00f },
+        new float[] { 0.12f, 1.58f, 0.40f, 1.56f, 0.66f, 1.26f, 0.80f, 0.84f, 0.76f, 0.40f, 0.56f, 0.10f, 0.32f, 0.00f, 0.14f, 0.04f },
+    };
+
+    static readonly float[][] GlyphCapV =
+    {
+        new float[] { 0.02f, 1.58f, 0.10f, 1.20f, 0.28f, 0.50f, 0.44f, 0.02f },
+        new float[] { 0.44f, 0.02f, 0.56f, 0.06f, 0.66f, 0.50f, 0.80f, 1.20f, 0.90f, 1.58f, 0.98f, 1.46f },
+    };
+
+    static float[][] LogoGlyph(char c)
+    {
+        switch (c)
         {
-            case 'D':
-                LogoStroke(x, y, em, h, pen, phase, 0.10f, 0f, 0.10f, 1f);
-                LogoStroke(x, y, em, h, pen, phase + 0.2f, 0.10f, 1f, 0.46f, 1f, 0.66f, 0.92f, 0.80f, 0.74f, 0.86f, 0.50f, 0.80f, 0.26f, 0.66f, 0.08f, 0.46f, 0f, 0.10f, 0f);
-                break;
-
-            case 'A':
-                LogoStroke(x, y, em, h, pen, phase, 0.02f, 0f, 0.50f, 1f, 0.98f, 0f);
-                LogoStroke(x, y, em, h, pen, phase + 0.6f, 0.20f, 0.34f, 0.80f, 0.34f);
-                break;
-
-            case 'R':
-                LogoStroke(x, y, em, h, pen, phase, 0.10f, 0f, 0.10f, 1f);
-                LogoStroke(x, y, em, h, pen, phase + 0.3f, 0.10f, 1f, 0.50f, 1f, 0.68f, 0.92f, 0.74f, 0.74f, 0.66f, 0.58f, 0.48f, 0.50f, 0.10f, 0.50f);
-                LogoStroke(x, y, em, h, pen, phase + 0.7f, 0.44f, 0.50f, 0.92f, 0f);
-                break;
-
-            case 'K':
-                LogoStroke(x, y, em, h, pen, phase, 0.10f, 0f, 0.10f, 1f);
-                LogoStroke(x, y, em, h, pen, phase + 0.4f, 0.86f, 1f, 0.10f, 0.44f);
-                LogoStroke(x, y, em, h, pen, phase + 0.8f, 0.36f, 0.58f, 0.92f, 0f);
-                break;
-
-            case 'V':
-                LogoStroke(x, y, em, h, pen, phase, 0.02f, 1f, 0.50f, 0f, 0.98f, 1f);
-                break;
-
-            case 'L':
-                LogoStroke(x, y, em, h, pen, phase, 0.12f, 1f, 0.12f, 0f, 0.86f, 0f);
-                break;
-
-            case 'E':
-                LogoStroke(x, y, em, h, pen, phase, 0.12f, 0f, 0.12f, 1f);
-                LogoStroke(x, y, em, h, pen, phase + 0.25f, 0.12f, 1f, 0.88f, 1f);
-                LogoStroke(x, y, em, h, pen, phase + 0.5f, 0.12f, 0.52f, 0.72f, 0.52f);
-                LogoStroke(x, y, em, h, pen, phase + 0.75f, 0.12f, 0f, 0.88f, 0f);
-                break;
+            case 'd': return GlyphD;
+            case 'a': return GlyphA;
+            case 'r': return GlyphR;
+            case 'k': return GlyphK;
+            case 'l': return GlyphL;
+            case 'e': return GlyphE;
+            case 'D': return GlyphCapD;
+            case 'V': return GlyphCapV;
+            default: return null;
         }
     }
 
-    void LogoStroke(float bx, float by, float bw, float bh, int pen, float phase, params float[] uv)
-    {
-        for (int i = 0; i + 3 < uv.Length; i += 2)
-        {
-            float x0 = bx + uv[i] * bw + uv[i + 1] * bh * 0.10f;
-            float y0 = by - uv[i + 1] * bh;
-            float x1 = bx + uv[i + 2] * bw + uv[i + 3] * bh * 0.10f;
-            float y1 = by - uv[i + 3] * bh;
+    static readonly float[] LogoU = new float[48];
+    static readonly float[] LogoV = new float[48];
 
-            LogoLine(x0, y0, x1, y1, pen, phase + i * 0.11f, true);
+    const float LogoSlant = 0.26f;
+
+    void LogoCurve(float ox, float oy, float em, int pen, float phase, float[] uv, bool taperStart = true, bool taperEnd = true)
+    {
+        int n = uv.Length / 2;
+        if (n < 2) return;
+        if (n > LogoU.Length) n = LogoU.Length;
+
+        for (int i = 0; i < n; i++)
+        {
+            LogoU[i] = uv[i * 2];
+            LogoV[i] = uv[i * 2 + 1];
         }
-    }
 
-    void LogoLine(float x0, float y0, float x1, float y1, int pen, float phase, bool taper)
-    {
-        float dx = x1 - x0;
-        float dy = y1 - y0;
-        float len = Mathf.Sqrt(dx * dx + dy * dy);
-        if (len < 0.5f) return;
-
-        int steps = Mathf.Max(2, Mathf.RoundToInt(len / 2.4f));
-        float nx = -dy / len;
-        float ny = dx / len;
-
-        for (int i = 0; i <= steps; i++)
+        if (n == 2)
         {
-            float t = (float)i / steps;
-            float wob = (Mathf.Sin(t * 5.3f + phase * 6.1f) * 0.55f
-                + Mathf.Sin(t * 13.7f + phase * 3.7f) * 0.30f
-                + Mathf.Sin(t * 29.0f + phase * 8.3f) * 0.15f) * pen * 0.55f;
+            LogoU[3] = LogoU[1];
+            LogoV[3] = LogoV[1];
+            LogoU[2] = LogoU[1];
+            LogoV[2] = LogoV[1];
+            LogoU[1] = LogoU[0];
+            LogoV[1] = LogoV[0];
+            n = 4;
+        }
 
-            float px = x0 + dx * t + nx * wob;
-            float py = y0 + dy * t + ny * wob;
+        float total = 0f;
+        for (int i = 0; i < n - 1; i++)
+        {
+            float du = (LogoU[i + 1] - LogoU[i]) * em;
+            float dv = (LogoV[i + 1] - LogoV[i]) * em;
+            total += Mathf.Sqrt(du * du + dv * dv);
+        }
+        if (total < 1f) return;
 
-            float thin = 1f;
-            if (taper)
+        float walked = 0f;
+
+        for (int i = 0; i < n - 1; i++)
+        {
+            int i0 = i > 0 ? i - 1 : 0;
+            int i3 = i + 2 < n ? i + 2 : n - 1;
+
+            float a0 = LogoU[i0], b0 = LogoV[i0];
+            float a1 = LogoU[i], b1 = LogoV[i];
+            float a2 = LogoU[i + 1], b2 = LogoV[i + 1];
+            float a3 = LogoU[i3], b3 = LogoV[i3];
+
+            float su = (a2 - a1) * em;
+            float sv = (b2 - b1) * em;
+            float segLen = Mathf.Sqrt(su * su + sv * sv);
+            int steps = Mathf.Max(2, Mathf.RoundToInt(segLen / 1.2f));
+
+            for (int k = 0; k <= steps; k++)
             {
-                float edge = Mathf.Min(t, 1f - t);
-                if (edge < 0.06f) thin = 0.55f + edge / 0.06f * 0.45f;
+                float t = (float)k / steps;
+                float tn = Mathf.Min(1f, t + 0.02f);
+
+                float u = LogoCatmull(a0, a1, a2, a3, t);
+                float v = LogoCatmull(b0, b1, b2, b3, t);
+                float du = LogoCatmull(a0, a1, a2, a3, tn) - u;
+                float dv = LogoCatmull(b0, b1, b2, b3, tn) - v;
+
+                float len = Mathf.Sqrt(du * du * em * em + dv * dv * em * em);
+                if (len < 0.0001f) continue;
+
+                float vert = Mathf.Abs(dv) / (len / em);
+                float down = dv < 0f ? 1f : 0f;
+                float nib = 0.32f + 0.92f * vert * (0.70f + 0.58f * down);
+
+                float g = (walked + segLen * t) / total;
+                float press = 0.78f + 0.42f * Mathf.Pow(Mathf.Sin(Mathf.PI * Mathf.Clamp01(g)), 0.8f);
+
+                float edge = 1f;
+                if (taperStart && g < 0.05f) edge = 0.50f + g / 0.05f * 0.50f;
+                else if (taperEnd && g > 0.88f) edge = 0.28f + (1f - g) / 0.12f * 0.72f;
+
+                float grain = 0.95f + LogoHash(Mathf.RoundToInt(phase * 977f) + Mathf.RoundToInt(g * 733f)) * 0.10f;
+
+                float w = pen * nib * press * edge * grain;
+                LogoDisc(ox + u * em + LogoSlant * v * em, oy - v * em, w);
             }
 
-            int ix = Mathf.RoundToInt(px);
-            int iy = Mathf.RoundToInt(py);
-            float grain = 0.86f + LogoHash(ix * 7919 + iy * 104729 + Mathf.RoundToInt(phase * 1000f)) * 0.28f;
-            int s = Mathf.Max(1, Mathf.RoundToInt(pen * thin * grain));
-
-            if (LogoHash(ix * 31 + iy * 17 + Mathf.RoundToInt(phase * 700f)) < 0.035f) continue;
-
-            LogoPx(ix - s / 2, iy - s / 2, s);
+            walked += segLen;
         }
     }
 
-    void LogoPx(int x, int y, int s)
+    static float LogoCatmull(float p0, float p1, float p2, float p3, float t)
     {
-        WriteRectPx(x, y, s, s, logoColor);
+        float t2 = t * t;
+        float t3 = t2 * t;
+        return 0.5f * (2f * p1 + (-p0 + p2) * t
+            + (2f * p0 - 5f * p1 + 4f * p2 - p3) * t2
+            + (-p0 + 3f * p1 - 3f * p2 + p3) * t3);
+    }
+
+    void LogoDisc(float x, float y, float size)
+    {
+        float r = Mathf.Max(0.6f, size * 0.5f);
+        int ir = Mathf.CeilToInt(r);
+        int cx = Mathf.RoundToInt(x);
+        int cy = Mathf.RoundToInt(y);
+
+        for (int dy = -ir; dy <= ir; dy++)
+        {
+            float inside = r * r - (float)dy * dy;
+            if (inside <= 0f) continue;
+            int span = Mathf.FloorToInt(Mathf.Sqrt(inside));
+            LogoPx(cx - span, cy + dy, span * 2 + 1, 1);
+        }
+    }
+
+    void LogoPx(int x, int y, int w, int h)
+    {
+        WriteRectPx(x, y, w, h, logoColor);
 
         int cx0 = Mathf.Max(0, x / cell);
         int cy0 = Mathf.Max(0, y / cell);
-        int cx1 = Mathf.Min(cols - 1, (x + s - 1) / cell);
-        int cy1 = Mathf.Min(rows - 1, (y + s - 1) / cell);
+        int cx1 = Mathf.Min(cols - 1, (x + w - 1) / cell);
+        int cy1 = Mathf.Min(rows - 1, (y + h - 1) / cell);
 
         for (int cy = cy0; cy <= cy1; cy++)
         {
